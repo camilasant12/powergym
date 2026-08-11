@@ -1,0 +1,19 @@
+# Private Power Gym data
+datasets/raw/
+datasets/private/
+
+# Environment variables / secrets
+.env
+.env.*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# macOS
+.DS_Store
+
+# VS Code local settings
+.vscode/
