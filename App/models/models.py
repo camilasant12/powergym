@@ -1,0 +1,136 @@
+import enum
+from datetime import datetime, date
+from decimal import Decimal
+
+from sqlalchemy import String, Text, Numeric, Date, DateTime, ForeignKey, Enum
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.sql import func
+
+from App.database import Base
+
+
+class EstadoMembresia(str, enum.Enum):
+    ACTIVA = "ACTIVA"
+    VENCIDA = "VENCIDA"
+    CANCELADA = "CANCELADA"
+
+class TipoMembresiaEnum(str, enum.Enum):
+    MENSUALIDAD = "MENSUALIDAD"
+    QUINCENA = "QUINCENA"
+    SEMANA = "SEMANA"
+
+
+class TipoProductoServicio(str, enum.Enum):
+    PRODUCTO = "PRODUCTO"
+    SERVICIO = "SERVICIO"
+
+
+class MetodoPago(str, enum.Enum):
+    EFECTIVO = "EFECTIVO"
+    NEQUI = "NEQUI"
+    QR = "QR"
+    TRANSFERENCIA = "TRANSFERENCIA"
+    DAVIPLATA = "DAVIPLATA"
+
+
+class EstadoPago(str, enum.Enum):
+    CONFIRMADO = "CONFIRMADO"
+    PENDIENTE_ACLARACION = "PENDIENTE_ACLARACION"
+    RECHAZADO = "RECHAZADO"
+
+
+class TipoPago(str, enum.Enum):
+    GYM = "GYM" #ESTO PUEDER UN PAGO DEL GYM, COMO RUTINA, MENSUALIDAD, ETC
+    PRODUCTO = "PRODUCTO" #ESTO PUEDE SER AGUA, SPEED, GATOREADE, ETC
+
+
+class Cliente(Base):
+    __tablename__ = "clientes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nombre: Mapped[str] = mapped_column(String(150), nullable=False)
+    telefono: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    fecha_registro: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    membresias: Mapped[list["Membresia"]] = relationship(back_populates="cliente")
+
+class Membresia(Base):
+    __tablename__ = "membresias"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cliente_id: Mapped[int] = mapped_column(ForeignKey("clientes.id"), nullable=False)
+    tipo_membresia_id: Mapped[int] = mapped_column(ForeignKey("tipos_membresia.id"), nullable=False)  # NUEVO
+    fecha_inicio: Mapped[date] = mapped_column(Date, nullable=False)
+    fecha_fin: Mapped[date] = mapped_column(Date, nullable=False)
+    estado: Mapped[EstadoMembresia] = mapped_column(
+        Enum(EstadoMembresia, name="estado_membresia"), default=EstadoMembresia.ACTIVA
+    )
+
+    cliente: Mapped["Cliente"] = relationship(back_populates="membresias")
+    tipo_membresia: Mapped["TipoMembresia"] = relationship()
+
+
+class ProductoServicio(Base):
+    __tablename__ = "productos_servicios"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nombre: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
+    precio_referencia: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    tipo: Mapped[TipoProductoServicio] = mapped_column(Enum(TipoProductoServicio, name="tipo_producto_servicio"))
+    activo: Mapped[bool] = mapped_column(default=True)
+
+
+class Pago(Base):
+    __tablename__ = "pagos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cliente_id: Mapped[int | None] = mapped_column(ForeignKey("clientes.id"), nullable=True)
+    monto_total: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    metodo_pago: Mapped[MetodoPago] = mapped_column(Enum(MetodoPago, name="metodo_pago"))
+    reportado_por: Mapped[str] = mapped_column(String(50), nullable=False)
+    mensaje_original: Mapped[str| None] = mapped_column(Text, nullable=True)
+    comprobante_url: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    transcripcion_audio: Mapped[str | None] = mapped_column(Text, nullable=True)
+    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    estado: Mapped[EstadoPago] = mapped_column(Enum(EstadoPago, name="estado_pago"), default=EstadoPago.CONFIRMADO)
+
+    lineas: Mapped[list["PagoLinea"]] = relationship(back_populates="pago")
+
+
+class PagoLinea(Base):
+    __tablename__ = "pago_lineas"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    pago_id: Mapped[int] = mapped_column(ForeignKey("pagos.id"), nullable=False)
+    tipo: Mapped[TipoPago] = mapped_column(Enum(TipoPago, name="tipo_pago"))
+    monto: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    producto_servicio_id: Mapped[int | None] = mapped_column(ForeignKey("productos_servicios.id"), nullable=True)
+    tipo_membresia_id: Mapped[int | None] = mapped_column(ForeignKey("tipos_membresia.id"), nullable=True)
+    membresia_id: Mapped[int | None] = mapped_column(ForeignKey("membresias.id"), nullable=True)
+
+    pago: Mapped["Pago"] = relationship(back_populates="lineas")
+
+
+class Evento(Base):
+    __tablename__ = "eventos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tipo: Mapped[str] = mapped_column(String(50), nullable=False)
+    cliente_id: Mapped[int | None] = mapped_column(ForeignKey("clientes.id"), nullable=True)
+    reportado_por: Mapped[str] = mapped_column(String(50), nullable=False)
+    mensaje_original: Mapped[str | None] = mapped_column(Text, nullable=True)
+    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    estado: Mapped[str] = mapped_column(String(30), nullable=False)
+    ref_pago_id: Mapped[int | None] = mapped_column(ForeignKey("pagos.id"), nullable=True)
+
+
+class TipoMembresia(Base):
+    __tablename__ = "tipos_membresia"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nombre: Mapped[TipoMembresiaEnum] = mapped_column(
+        Enum(TipoMembresiaEnum, name="tipo_membresia_enum"), unique=True
+    )
+    dias: Mapped[int] = mapped_column(nullable=False)
+    precio_referencia: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    activo: Mapped[bool] = mapped_column(default=True)

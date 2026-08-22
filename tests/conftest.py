@@ -1,0 +1,19 @@
+# tests/conftest.py
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from App.database import Base
+
+TEST_DATABASE_URL = "postgresql+psycopg2://power_gym:powergym12.@localhost:5432/power_gym_test_db"
+
+engine = create_engine(TEST_DATABASE_URL)
+TestSessionLocal = sessionmaker(bind=engine)
+
+
+@pytest.fixture(scope="function")
+def db():
+    Base.metadata.create_all(bind=engine)  # crea todas las tablas antes del test
+    session = TestSessionLocal()
+    yield session                          # aquí es donde corre el test en sí
+    session.close()
+    Base.metadata.drop_all(bind=engine)    # borra todas las tablas después del test
