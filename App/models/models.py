@@ -43,6 +43,9 @@ class TipoPago(str, enum.Enum):
     GYM = "GYM" #ESTO PUEDER UN PAGO DEL GYM, COMO RUTINA, MENSUALIDAD, ETC
     PRODUCTO = "PRODUCTO" #ESTO PUEDE SER AGUA, SPEED, GATOREADE, ETC
 
+class EstadoDeuda(str, enum.Enum):
+    PENDIENTE = "PENDIENTE"
+    PAGADA = "PAGADA"
 
 class Cliente(Base):
     __tablename__ = "clientes"
@@ -106,9 +109,9 @@ class PagoLinea(Base):
     monto: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     producto_servicio_id: Mapped[int | None] = mapped_column(ForeignKey("productos_servicios.id"), nullable=True)
     tipo_membresia_id: Mapped[int | None] = mapped_column(ForeignKey("tipos_membresia.id"), nullable=True)
-    membresia_id: Mapped[int | None] = mapped_column(ForeignKey("membresias.id"), nullable=True)
-
     pago: Mapped["Pago"] = relationship(back_populates="lineas")
+    producto_servicio: Mapped["ProductoServicio | None"] = relationship()  
+    tipo_membresia: Mapped["TipoMembresia | None"] = relationship()  # NUEVO
 
 
 class Evento(Base):
@@ -134,3 +137,16 @@ class TipoMembresia(Base):
     dias: Mapped[int] = mapped_column(nullable=False)
     precio_referencia: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     activo: Mapped[bool] = mapped_column(default=True)
+
+class Deuda(Base):
+    __tablename__ = "deudas"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cliente_id: Mapped[int] = mapped_column(ForeignKey("clientes.id"), nullable=False)
+    monto: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    concepto: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    reportado_por: Mapped[str] = mapped_column(String(50), nullable=False)
+    mensaje_original: Mapped[str | None] = mapped_column(Text, nullable=True)
+    fecha: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    estado: Mapped[EstadoDeuda] = mapped_column(Enum(EstadoDeuda, name="estado_deuda"), default=EstadoDeuda.PENDIENTE)
+    pago_id: Mapped[int | None] = mapped_column(ForeignKey("pagos.id"), nullable=True)  # se llena cuando se salda

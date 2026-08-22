@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from App.models.models import Pago, PagoLinea, MetodoPago, EstadoPago, TipoPago
 from App.services.eventos import registrar_evento
 from App.services.membresias import renew_membership
+from App.services.deudas import register_debt
 
 
 #Register a payment in the database. If the payment is confirmed, renew the membership if applicable. Returns the created Pago object.
@@ -41,6 +42,7 @@ def register_payment(
             monto=linea["monto"],
             producto_servicio_id=linea.get("producto_servicio_id"),
             membresia_id=linea.get("membresia_id"),
+            tipo_membresia_id=linea.get("tipo_membresia_id"),
         ))
 
     # Si hay una línea de membresía y el pago quedó confirmado, renovar automáticamente
@@ -63,4 +65,71 @@ def register_payment(
     db.refresh(pago)
     return pago
 
+# agregar a app/services/pagos.py
+def register_product_sale(
+    db: Session,
+    monto: Decimal,
+    producto_servicio_id: int,
+    metodo_pago: MetodoPago,
+    reportado_por: str,
+    mensaje_original: str,
+    cliente_id: int | None = None,  # None es válido y común (turista, walk-in)
+) -> Pago:
+    return register_payment(
+        db=db,
+        cliente_id=cliente_id,
+        monto_total=monto,
+        metodo_pago=metodo_pago,
+        lineas=[{
+            "tipo": TipoPago.PRODUCTO,
+            "monto": monto,
+            "producto_servicio_id": producto_servicio_id,
+        }],
+        reportado_por=reportado_por,
+        mensaje_original=mensaje_original,
+    )
 #register_partial_payment
+def register_partial_payment(
+    db: Session,
+    cliente_id: int,
+    monto_pagado: Decimal,
+    monto_esperado: Decimal,
+    metodo_pago: MetodoPago,
+    reportado_por: str,
+    mensaje_original: str,
+    tipo_membresia_id: int | None = None,
+    producto_servicio_id: int | None = None,
+) -> dict:
+    if monto_pagado >= monto_esperado:
+        raise ValueError(
+            "monto_pagado debe ser menor que monto_esperado; usa register_payment para pagos completos"
+        )
+
+    if tipo_membresia_id:
+        lineas = [{
+            "tipo": TipoPago.GYM,
+            "monto": monto_pagado,
+            "tipo_membresia_id": tipo_membresia_id,
+        }]
+    elif producto_servicio_id:
+        lineas = [{
+            "tipo": TipoPago.PRODUCTO,
+            "monto": monto_pagado,
+            "producto_servicio_id": producto_servicio_id,
+        }]
+    else:
+        raise ValueError("Debe especificar tipo_membresia_id o producto_servicio_id")
+
+    pago = register_payment(
+        db, cliente_id=cliente_id, monto_total=monto_pagado, metodo_pago=metodo_pago,
+        lineas=lineas, reportado_por=reportado_por, mensaje_original=mensaje_original,
+    )
+
+    saldo_pendiente = monto_esperado - monto_pagado
+    deuda = register_debt(
+        db, cliente_id=cliente_id, monto=saldo_pendiente,
+        concepto="Saldo pendiente de pago parcial",
+        reportado_por=reportado_por, mensaje_original=mensaje_original,
+    )
+
+    return {"pago": pago, "deuda": deuda}
