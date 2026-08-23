@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 from pydantic import BaseModel
+from App.routers import clientes, membresias, pagos
 
 app = FastAPI()
 
@@ -20,3 +21,8 @@ async def health_check() -> dict[str, str]:
 @app.post("/payments")
 async def create_payment(payment: Payment) -> Payment:
     return payment
+
+app.include_router(clientes.router)
+
+app.include_router(membresias.router)
+app.include_router(pagos.router)

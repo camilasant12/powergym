@@ -7,7 +7,7 @@ class ClienteCreate(BaseModel):
     nombre: str
     telefono: str | None = None
 
-
+ 
 class ClienteResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

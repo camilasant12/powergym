@@ -3,8 +3,8 @@ from decimal import Decimal
 from sqlalchemy.orm import Session
 from App.models.models import Pago, PagoLinea, MetodoPago, EstadoPago, TipoPago
 from App.services.eventos import registrar_evento
-from App.services.membresias import renew_membership
-from App.services.deudas import register_debt
+from App.services.membresias import renovar_membresia
+from App.services.deudas import registrar_deuda
 
 
 #Register a payment in the database. If the payment is confirmed, renew the membership if applicable. Returns the created Pago object.
@@ -49,7 +49,7 @@ def registrar_pago(
     if estado == EstadoPago.CONFIRMADO:
         for linea in lineas:
             if linea["tipo"] == TipoPago.GYM and cliente_id:
-                renew_membership(db, cliente_id)
+                renovar_membresia(db, cliente_id)
 
     registrar_evento(
         db,
@@ -126,7 +126,7 @@ def registrar_pago_parcial(
     )
 
     saldo_pendiente = monto_esperado - monto_pagado
-    deuda = register_debt(
+    deuda = registrar_deuda(
         db, cliente_id=cliente_id, monto=saldo_pendiente,
         concepto="Saldo pendiente de pago parcial",
         reportado_por=reportado_por, mensaje_original=mensaje_original,
