@@ -5,7 +5,7 @@ from App.models.models import Cliente
 
 #Find a Customer by name with tolerance for typos. Returns a list because there can be 0, 1, or multiple matches (real ambiguity).
 
-def find_customer(db: Session,  
+def buscar_cliente(db: Session,  
                   nombre_buscado: str, 
                   umbral: int = 80) -> list[Cliente]:
     """
@@ -29,7 +29,7 @@ def find_customer(db: Session,
     return [c for c in clientes if c.id in matches_id]
 
 #Create a new customer. If the customer already exists, return the existing one. Otherwise, create a new one and return it.
-def create_customer(
+def crear_cliente(
     db: Session,
     nombre: str,
     telefono: str | None = None,
@@ -41,7 +41,7 @@ def create_customer(
     lanza un error para que quien llama decida (evitar duplicados por typos).
     """
     if not forzar_creacion:
-        posibles_duplicados = find_customer(db, nombre, umbral=90)  # umbral más estricto que para búsquedas normales
+        posibles_duplicados = buscar_cliente(db, nombre, umbral=90)  # umbral más estricto que para búsquedas normales
         if posibles_duplicados:
             nombres_encontrados = [c.nombre for c in posibles_duplicados]
             raise ValueError(

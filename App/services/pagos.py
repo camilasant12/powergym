@@ -8,7 +8,7 @@ from App.services.deudas import register_debt
 
 
 #Register a payment in the database. If the payment is confirmed, renew the membership if applicable. Returns the created Pago object.
-def register_payment(
+def registrar_pago(
     db: Session,
     cliente_id: int | None,
     monto_total: Decimal,
@@ -66,7 +66,7 @@ def register_payment(
     return pago
 
 # agregar a app/services/pagos.py
-def register_product_sale(
+def registrar_venta_producto(
     db: Session,
     monto: Decimal,
     producto_servicio_id: int,
@@ -75,7 +75,7 @@ def register_product_sale(
     mensaje_original: str,
     cliente_id: int | None = None,  # None es válido y común (turista, walk-in)
 ) -> Pago:
-    return register_payment(
+    return registrar_pago(
         db=db,
         cliente_id=cliente_id,
         monto_total=monto,
@@ -89,7 +89,7 @@ def register_product_sale(
         mensaje_original=mensaje_original,
     )
 #register_partial_payment
-def register_partial_payment(
+def registrar_pago_parcial(
     db: Session,
     cliente_id: int,
     monto_pagado: Decimal,
@@ -120,7 +120,7 @@ def register_partial_payment(
     else:
         raise ValueError("Debe especificar tipo_membresia_id o producto_servicio_id")
 
-    pago = register_payment(
+    pago = registrar_pago(
         db, cliente_id=cliente_id, monto_total=monto_pagado, metodo_pago=metodo_pago,
         lineas=lineas, reportado_por=reportado_por, mensaje_original=mensaje_original,
     )
