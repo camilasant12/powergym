@@ -26,3 +26,5 @@ def obtener_membresias_por_vencer(
             status_code=400,
             detail=str(e),
         )
+    
+

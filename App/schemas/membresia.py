@@ -2,7 +2,7 @@ from datetime import date
 
 from pydantic import BaseModel, ConfigDict
 
-from App.models import EstadoMembresia
+from App.models.models import EstadoMembresia
 
 
 class MembresiaCreate(BaseModel):
