@@ -1,7 +1,7 @@
 # tests/test_pagos.py
 from decimal import Decimal
-from App.models import Cliente, ProductoServicio, MetodoPago, TipoLineaPago, TipoProductoServicio, EstadoPago
-from App.services.pagos import register_payment
+from App.models.models import Cliente, ProductoServicio, MetodoPago, TipoPago, TipoProductoServicio, EstadoPago
+from App.services.pagos import registrar_pago
 
 
 def test_register_payment_compuesto(db):
@@ -13,14 +13,14 @@ def test_register_payment_compuesto(db):
     db.refresh(cliente)
     db.refresh(producto)
 
-    pago = register_payment(
+    pago = registrar_pago(
         db=db,
         cliente_id=cliente.id,
         monto_total=Decimal("55000"),
         metodo_pago=MetodoPago.TRANSFERENCIA,
         lineas=[
-            {"tipo": TipoLineaPago.MEMBERSHIP_PAYMENT, "monto": Decimal("50000")},
-            {"tipo": TipoLineaPago.PRODUCT_SALE, "monto": Decimal("5000"), "producto_servicio_id": producto.id},
+            {"tipo": TipoPago.GYM, "monto": Decimal("50000")},
+            {"tipo": TipoPago.PRODUCTO, "monto": Decimal("5000"), "producto_servicio_id": producto.id},
         ],
         reportado_por="Nana",
         mensaje_original="Pago de 55 mil, 50 de mensualidad y 5 de agua",
@@ -37,13 +37,13 @@ def test_register_payment_monto_no_cuadra(db):
     db.commit()
     db.refresh(cliente)
 
-    pago = register_payment(
+    pago = registrar_pago(
         db=db,
         cliente_id=cliente.id,
         monto_total=Decimal("55000"),
         metodo_pago=MetodoPago.NEQUI,
         lineas=[
-            {"tipo": TipoLineaPago.MEMBERSHIP_PAYMENT, "monto": Decimal("50000")},
+            {"tipo": TipoPago.GYM, "monto": Decimal("50000")},
             # falta la línea de los 5000 -- esto es justo el caso que debe marcarse pendiente
         ],
         reportado_por="Guillén",
@@ -51,3 +51,5 @@ def test_register_payment_monto_no_cuadra(db):
     )
 
     assert pago.estado == EstadoPago.PENDIENTE_ACLARACION
+
+    
