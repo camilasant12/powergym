@@ -2,6 +2,7 @@
 from rapidfuzz import process, fuzz
 from sqlalchemy.orm import Session
 from app.models.models import Cliente
+from app.services.membresias import get_membresia_estado
 
 #Find a Customer by name with tolerance for typos. Returns a list because there can be 0, 1, or multiple matches (real ambiguity).
 
@@ -54,3 +55,17 @@ def crear_cliente(
     db.commit()
     db.refresh(cliente)
     return cliente
+
+def listar_clientes_con_estado(db: Session) -> list[dict]:
+    """Todos los clientes con su estado de membresía actual, para la vista de tabla del dashboard."""
+    clientes = db.query(Cliente).order_by(Cliente.nombre.asc()).all()
+    resultado = []
+    for c in clientes:
+        estado = get_membresia_estado(db=db, cliente_id=c.id)
+        resultado.append({
+            "cliente_id": c.id,
+            "nombre": c.nombre,
+            "telefono": c.telefono,
+            "estado_membresia": estado,
+        })
+    return resultado

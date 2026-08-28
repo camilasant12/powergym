@@ -10,7 +10,7 @@ from app.models.models import (
     Cliente, Deuda, EstadoDeuda, EstadoMembresia, EstadoPago, Membresia,
     MetodoPago, Pago, PagoLinea, TipoMembresia, TipoMembresiaEnum, TipoPago,
 )
-from app.services.deudas import get_debtors
+from app.services.deudas import listar_clientes_con_deudas
 from app.services.membresias import obtener_membresias_por_vencer
 from app.services.reportes import get_cierre_diario
 
@@ -53,7 +53,7 @@ def test_get_expiring_memberships_filters_and_orders(query_db):
     assert result[0]["dias_restantes"] == 2
 
 
-def test_get_debtors_groups_only_pending_debts(query_db):
+def test_listar_clientes_con_deudas_groups_only_pending_debts(query_db):
     ana = Cliente(nombre="Ana")
     bea = Cliente(nombre="Bea")
     query_db.add_all([ana, bea])
@@ -68,7 +68,7 @@ def test_get_debtors_groups_only_pending_debts(query_db):
     ])
     query_db.commit()
 
-    result = get_debtors(query_db)
+    result = listar_clientes_con_deudas(query_db)
 
     assert len(result) == 1
     assert result[0]["nombre"] == "Ana"

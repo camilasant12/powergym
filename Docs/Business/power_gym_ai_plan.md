@@ -62,7 +62,7 @@ Regla de oro: **no pases a la siguiente fase hasta que la actual funcione de ver
    - `register_payment()` — soporta pagos compuestos (`pago` + `pago_lineas`).
    - `register_partial_payment()` / `register_debt()`
    - `register_product_sale()`
-   - `get_membership_status()`, `get_customer_balance()`, `get_expiring_memberships()`, `get_debtors()`, `get_daily_close()`
+   - `get_membership_status()`, `get_customer_balance()`, `get_expiring_memberships()`, `listar_clientes_con_deudas()`, `get_daily_close()`
 5. Cada función de escritura debe generar también su entrada correspondiente en `eventos` (el ledger).
 6. Exponer estas funciones como endpoints FastAPI (`POST /pagos`, `GET /clientes/{id}/estado`, etc.).
 7. Escribir tests con `pytest` usando **los mensajes reales de tu chat de Whatsapp** como casos de prueba (aunque la extracción del mensaje se haga a mano por ahora — el objetivo es probar que el backend calcula bien fechas, montos y estados).
@@ -171,7 +171,7 @@ Regla de oro: **no pases a la siguiente fase hasta que la actual funcione de ver
 **Prerrequisitos:** Fase 4 completa (no depende de Fase 5).
 
 **Tareas:**
-1. Implementar las tools de solo lectura como parte del agente conversacional: `get_membership_status()`, `get_customer_balance()`, `get_debtors()`, etc.
+1. Implementar las tools de solo lectura como parte del agente conversacional: `get_membership_status()`, `get_customer_balance()`, `listar_clientes_con_deudas()`, etc.
 2. Asegurar que estas consultas nunca modifican datos (separación clara comando vs. consulta ya definida en Fase 4).
 3. Implementar los jobs programados (APScheduler o cron simple):
    - Reporte diario de vencimientos (`daily_expiring_report`).

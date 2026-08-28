@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.schemas.cliente import ClienteResponse, ClienteCreate
-from app.services.clientes import crear_cliente
+from app.services.clientes import crear_cliente, listar_clientes_con_estado
 from app.services.membresias import get_membresia_estado
 
 
@@ -49,4 +49,7 @@ def registrar_cliente(
                 status_code=400,
                 detail=str(e),
             )
-        
+
+@router.get("")
+def listar_clientes(db: Session = Depends(get_db)):
+    return listar_clientes_con_estado(db=db)

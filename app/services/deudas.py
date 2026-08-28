@@ -47,7 +47,7 @@ def get_customer_balance(db: Session, cliente_id: int) -> Decimal:
     return sum((d.monto for d in deudas_pendientes), Decimal("0"))
 
 
-def get_debtors(db: Session) -> list[dict]:
+def listar_clientes_con_deudas(db: Session) -> list[dict]:
     """Clientes con deudas pendientes, agrupadas por cliente."""
     deudas_pendientes = (
         db.query(Deuda)

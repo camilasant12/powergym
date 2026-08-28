@@ -114,7 +114,7 @@ Escritura:
 
 Lectura (consultas directas):
   get_membership_status()  get_customer_balance()
-  get_expiring_memberships()  get_debtors()
+  get_expiring_memberships()  listar_clientes_con_deudas()
   get_daily_close()
 
 Proactivo (programado, sin que nadie pregunte):
