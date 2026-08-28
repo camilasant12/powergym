@@ -11,8 +11,8 @@ from App.models.models import (
     MetodoPago, Pago, PagoLinea, TipoMembresia, TipoMembresiaEnum, TipoPago,
 )
 from App.services.deudas import get_debtors
-from App.services.membresias import get_expiring_memberships
-from App.services.reportes import get_daily_close
+from App.services.membresias import obtener_membresias_por_vencer
+from App.services.reportes import get_cierre_diario
 
 
 @pytest.fixture
@@ -47,7 +47,7 @@ def test_get_expiring_memberships_filters_and_orders(query_db):
     ])
     query_db.commit()
 
-    result = get_expiring_memberships(query_db, days=7, as_of=hoy)
+    result = obtener_membresias_por_vencer(query_db, days=7, as_of=hoy)
 
     assert [item["nombre"] for item in result] == ["Ana"]
     assert result[0]["dias_restantes"] == 2
@@ -97,7 +97,7 @@ def test_get_daily_close_uses_only_confirmed_payments_for_day(query_db):
     ])
     query_db.commit()
 
-    result = get_daily_close(query_db, day=dia)
+    result = get_cierre_diario(query_db, day=dia)
 
     assert result["total"] == Decimal("55000.00")
     assert result["por_metodo"] == {"NEQUI": Decimal("55000.00")}

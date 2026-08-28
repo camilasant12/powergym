@@ -30,17 +30,7 @@ def obtener_tipo_membresia(db: Session, tipo_membresia_id: int) -> TipoMembresia
     return tipo
 
 
-def registrar_membresia(db: Session, cliente_id: int, tipo_membresia_id: int) -> Membresia:
-    tipo = obtener_tipo_membresia(db, tipo_membresia_id)
-    membresia = crear_periodo_membresia(
-        db, cliente_id, tipo_membresia_id, fecha_inicio=date.today(), dias=tipo.dias
-    )
-    db.commit()
-    db.refresh(membresia)
-    return membresia
-
-
-def renovar_membresia(db: Session, cliente_id: int, tipo_membresia_id: int) -> Membresia:
+def activar_membresia(db: Session, cliente_id: int, tipo_membresia_id: int) -> Membresia:
     tipo = obtener_tipo_membresia(db, tipo_membresia_id)
 
     ultima_membresia = (
@@ -62,8 +52,7 @@ def renovar_membresia(db: Session, cliente_id: int, tipo_membresia_id: int) -> M
     nueva_membresia = crear_periodo_membresia(
         db, cliente_id, tipo_membresia_id, fecha_inicio=fecha_inicio_nueva, dias=tipo.dias
     )
-    db.commit()
-    db.refresh(nueva_membresia)
+    db.flush()  # para obtener nueva_membresia.id antes del commit
     return nueva_membresia
 
 

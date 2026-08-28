@@ -3,7 +3,7 @@ from decimal import Decimal
 from sqlalchemy.orm import Session
 from App.models.models import Pago, PagoLinea, MetodoPago, EstadoPago, TipoPago
 from App.services.eventos import registrar_evento
-from App.services.membresias import renovar_membresia
+from App.services.membresias import activar_membresia
 from App.services.deudas import registrar_deuda
 
 
@@ -34,14 +34,13 @@ def registrar_pago(
     )
     db.add(pago)
     db.flush()  # para obtener pago.id antes del commit
-
+ 
     for linea in lineas:
         db.add(PagoLinea(
             pago_id=pago.id,
             tipo=linea["tipo"],
             monto=linea["monto"],
             producto_servicio_id=linea.get("producto_servicio_id"),
-            membresia_id=linea.get("membresia_id"),
             tipo_membresia_id=linea.get("tipo_membresia_id"),
         ))
 
@@ -49,7 +48,19 @@ def registrar_pago(
     if estado == EstadoPago.CONFIRMADO:
         for linea in lineas:
             if linea["tipo"] == TipoPago.GYM and cliente_id:
-                renovar_membresia(db, cliente_id)
+                tipo_membresia_id = linea.get("tipo_membresia_id")
+
+                if tipo_membresia_id is None:
+                    raise ValueError(
+                        "Una línea GYM debe indicar tipo_membresia_id"
+                    )
+
+                activar_membresia(
+                    db=db,
+                    cliente_id=cliente_id,
+                    tipo_membresia_id=tipo_membresia_id,
+                )
+               
 
     registrar_evento(
         db,
@@ -88,6 +99,7 @@ def registrar_venta_producto(
         reportado_por=reportado_por,
         mensaje_original=mensaje_original,
     )
+
 #register_partial_payment
 def registrar_pago_parcial(
     db: Session,
