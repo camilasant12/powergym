@@ -1,8 +1,8 @@
 from decimal import Decimal
-from App.database import SessionLocal
-from App.models.models import Cliente, ProductoServicio, MetodoPago, TipoPago, TipoProductoServicio
-from App.services.pagos import register_payment
-from App.services.clientes import create_customer, find_customer
+from app.database import SessionLocal
+from app.models.models import Cliente, ProductoServicio, MetodoPago, TipoPago, TipoProductoServicio
+from app.services.pagos import register_payment
+from app.services.clientes import create_customer, find_customer
 
 db = SessionLocal()
 

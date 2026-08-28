@@ -1,7 +1,7 @@
 # tests/test_pagos.py
 from decimal import Decimal
-from App.models.models import Cliente, ProductoServicio, MetodoPago, TipoPago, TipoProductoServicio, EstadoPago, TipoMembresia, TipoMembresiaEnum
-from App.services.pagos import registrar_pago
+from app.models.models import Cliente, ProductoServicio, MetodoPago, TipoPago, TipoProductoServicio, EstadoPago, TipoMembresia, TipoMembresiaEnum
+from app.services.pagos import registrar_pago
 
 
 def test_register_payment_compuesto(db):

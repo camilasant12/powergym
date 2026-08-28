@@ -1,8 +1,8 @@
 # tests/test_membresias.py
 from datetime import date, timedelta
 from decimal import Decimal
-from App.models.models import Cliente, Membresia, EstadoMembresia, TipoMembresia, TipoMembresiaEnum
-from App.services.membresias import obtener_membresias_por_vencer, activar_membresia, get_membresia_estado
+from app.models.models import Cliente, Membresia, EstadoMembresia, TipoMembresia, TipoMembresiaEnum
+from app.services.membresias import obtener_membresias_por_vencer, activar_membresia, get_membresia_estado
 from tests.conftest import db
 
  

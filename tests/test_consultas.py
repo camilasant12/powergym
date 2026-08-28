@@ -5,14 +5,14 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from App.database import Base
-from App.models.models import (
+from app.database import Base
+from app.models.models import (
     Cliente, Deuda, EstadoDeuda, EstadoMembresia, EstadoPago, Membresia,
     MetodoPago, Pago, PagoLinea, TipoMembresia, TipoMembresiaEnum, TipoPago,
 )
-from App.services.deudas import get_debtors
-from App.services.membresias import obtener_membresias_por_vencer
-from App.services.reportes import get_cierre_diario
+from app.services.deudas import get_debtors
+from app.services.membresias import obtener_membresias_por_vencer
+from app.services.reportes import get_cierre_diario
 
 
 @pytest.fixture

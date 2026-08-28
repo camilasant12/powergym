@@ -1,8 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from App.database import get_db
-from App.services.membresias import obtener_membresias_por_vencer
+from app.database import get_db
+from app.services.membresias import obtener_membresias_por_vencer
 
 
 router = APIRouter(

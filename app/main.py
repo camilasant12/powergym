@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 from pydantic import BaseModel
-from App.routers import clientes, membresias, pagos
+from app.routers import clientes, membresias, pagos
 
 app = FastAPI()
 

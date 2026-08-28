@@ -1,10 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from App.database import get_db
-from App.schemas.cliente import ClienteResponse, ClienteCreate
-from App.services.clientes import crear_cliente
-from App.services.membresias import get_membresia_estado
+from app.database import get_db
+from app.schemas.cliente import ClienteResponse, ClienteCreate
+from app.services.clientes import crear_cliente
+from app.services.membresias import get_membresia_estado
 
 
 router = APIRouter(

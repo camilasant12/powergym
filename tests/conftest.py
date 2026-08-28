@@ -2,8 +2,8 @@
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from App.database import Base
-from App.models.models import Cliente
+from app.database import Base
+from app.models.models import Cliente
 
 TEST_DATABASE_URL = "postgresql+psycopg2://power_gym:powergym12.@localhost:5432/power_gym_test_db"
 

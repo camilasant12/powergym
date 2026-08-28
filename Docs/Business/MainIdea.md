@@ -7,7 +7,7 @@ Power Gym is a small gym located in Colombia with approximately
 
 ## Current Operations
 
-Most daily operations are coordinated manually through WhatsApp.
+Most daily operations are coordinated manually through Whatsapp.
 
 The gym administration is primarily handled by the owner/administrator
 with operational information reported by gym staff.
@@ -22,7 +22,7 @@ with operational information reported by gym staff.
 - Cash reconciliation
 - Product sales
 - Inventory discrepancies
-- Manual reporting through WhatsApp
+- Manual reporting through Whatsapp
 - Manual access verification using security cameras
 
 ## Project Objective
@@ -36,7 +36,7 @@ source of truth.
 
 ## Current Hypothesis
 
-A WhatsApp-first AI operational interface may reduce the amount
+A Whatsapp-first AI operational interface may reduce the amount
 of structured manual data entry required from gym staff.
 
 This hypothesis must be validated during the project.
@@ -47,7 +47,7 @@ This hypothesis must be validated during the project.
          ┌────────────────────┼────────────────────┐
          │                    │                    │
          ▼                    ▼                    ▼
-   WhatsApp / Agent      Access System        Dashboard
+   Whatsapp / Agent      Access System        Dashboard
                         NFC / QR / Camera
          │                    │
          └──────────────┬─────┘
@@ -71,7 +71,7 @@ This hypothesis must be validated during the project.
      Reports         Reminders       Analytics
 
 ## Architecture MVP
-                       WhatsApp
+                       Whatsapp
                           │
                           ▼
                     AI INTERPRETER

@@ -1,7 +1,7 @@
 # app/services/clientes.py
 from rapidfuzz import process, fuzz
 from sqlalchemy.orm import Session
-from App.models.models import Cliente
+from app.models.models import Cliente
 
 #Find a Customer by name with tolerance for typos. Returns a list because there can be 0, 1, or multiple matches (real ambiguity).
 

@@ -1,6 +1,6 @@
 # tests/test_clientes.py
 import pytest
-from App.services.clientes import crear_cliente
+from app.services.clientes import crear_cliente
 
 
 def test_create_customer_nuevo(db):

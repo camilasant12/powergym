@@ -3,7 +3,7 @@ from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict
 
-from App.models.models import TipoPago, MetodoPago
+from app.models.models import TipoPago, MetodoPago
 
 
 class PagoLineaCreate(BaseModel):

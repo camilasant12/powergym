@@ -1,7 +1,7 @@
 # scripts/seed_tipos_membresia.py
 from decimal import Decimal
-from App.database import SessionLocal
-from App.models.models import TipoMembresia, TipoMembresiaEnum
+from app.database import SessionLocal
+from app.models.models import TipoMembresia, TipoMembresiaEnum
 
 db = SessionLocal()
 

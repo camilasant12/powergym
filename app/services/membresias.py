@@ -1,8 +1,8 @@
 from datetime import date, timedelta
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, func
-from App.models.models import Cliente, Membresia, EstadoMembresia, TipoMembresia, TipoMembresiaEnum
-from App.services.eventos import registrar_evento 
+from app.models.models import Cliente, Membresia, EstadoMembresia, TipoMembresia, TipoMembresiaEnum
+from app.services.eventos import registrar_evento 
 
 
 def crear_periodo_membresia(

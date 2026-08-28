@@ -1,7 +1,7 @@
 # helper para loggear al ledger, usado por los demás
 # app/services/eventos.py
 from sqlalchemy.orm import Session
-from App.models.models import Evento
+from app.models.models import Evento
 
 
 def registrar_evento(

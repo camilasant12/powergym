@@ -1,10 +1,10 @@
 # app/services/pagos.py
 from decimal import Decimal
 from sqlalchemy.orm import Session
-from App.models.models import Pago, PagoLinea, MetodoPago, EstadoPago, TipoPago
-from App.services.eventos import registrar_evento
-from App.services.membresias import activar_membresia
-from App.services.deudas import registrar_deuda
+from app.models.models import Pago, PagoLinea, MetodoPago, EstadoPago, TipoPago
+from app.services.eventos import registrar_evento
+from app.services.membresias import activar_membresia
+from app.services.deudas import registrar_deuda
 
 
 #Register a payment in the database. If the payment is confirmed, renew the membership if applicable. Returns the created Pago object.

@@ -1,9 +1,9 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from App.database import get_db
-from App.schemas.pagos import PagoCreate, PagoResponse
-from App.services.pagos import registrar_pago
+from app.database import get_db
+from app.schemas.pagos import PagoCreate, PagoResponse
+from app.services.pagos import registrar_pago
 
 
 router = APIRouter(

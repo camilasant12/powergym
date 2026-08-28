@@ -10,7 +10,7 @@ Regla de oro: **no pases a la siguiente fase hasta que la actual funcione de ver
 
 ## Resumen de alcance de V0 (referencia rápida)
 
-- Solo WhatsApp → IA → base de datos → consultas/reportes. Nada de NFC/cámaras/QR de acceso.
+- Solo Whatsapp → IA → base de datos → consultas/reportes. Nada de NFC/cámaras/QR de acceso.
 - Tres reporteros autorizados: Guillén, Mami, Nana.
 - Multimodal: texto, imágenes de comprobantes, notas de voz.
 - Agrupación de mensajes por ventana de tiempo antes de interpretar.
@@ -65,7 +65,7 @@ Regla de oro: **no pases a la siguiente fase hasta que la actual funcione de ver
    - `get_membership_status()`, `get_customer_balance()`, `get_expiring_memberships()`, `get_debtors()`, `get_daily_close()`
 5. Cada función de escritura debe generar también su entrada correspondiente en `eventos` (el ledger).
 6. Exponer estas funciones como endpoints FastAPI (`POST /pagos`, `GET /clientes/{id}/estado`, etc.).
-7. Escribir tests con `pytest` usando **los mensajes reales de tu chat de WhatsApp** como casos de prueba (aunque la extracción del mensaje se haga a mano por ahora — el objetivo es probar que el backend calcula bien fechas, montos y estados).
+7. Escribir tests con `pytest` usando **los mensajes reales de tu chat de Whatsapp** como casos de prueba (aunque la extracción del mensaje se haga a mano por ahora — el objetivo es probar que el backend calcula bien fechas, montos y estados).
 8. Probar todo manualmente con Postman o Thunder Client (extensión VS Code) antes de seguir.
 
 **Herramientas/lenguajes:** Python, FastAPI, PostgreSQL, SQLAlchemy, Alembic, Pydantic, pytest, Docker Compose, Postman.
@@ -96,21 +96,21 @@ Regla de oro: **no pases a la siguiente fase hasta que la actual funcione de ver
 
 ---
 
-## FASE 3 — Integración WhatsApp (solo texto, reglas simples)
+## FASE 3 — Integración Whatsapp (solo texto, reglas simples)
 
-**Objetivo:** conectar el backend real a WhatsApp, primero sin LLM — solo para aprender la integración y validar el flujo de mensajes con riesgo cero de errores de interpretación.
+**Objetivo:** conectar el backend real a Whatsapp, primero sin LLM — solo para aprender la integración y validar el flujo de mensajes con riesgo cero de errores de interpretación.
 
 **Prerrequisitos:** Fase 1 y 2 completas.
 
 **Tareas:**
-1. Crear cuenta de Meta for Developers, configurar una WhatsApp Business Account (WABA) y el número de prueba.
+1. Crear cuenta de Meta for Developers, configurar una Whatsapp Business Account (WABA) y el número de prueba.
 2. Configurar el webhook: FastAPI recibe los mensajes entrantes del grupo/chat de Power Gym.
 3. Implementar la whitelist de números autorizados (Guillén, Mami, Nana).
 4. Loggear todos los mensajes entrantes en una tabla `mensajes_raw` (texto, remitente, timestamp, tipo: texto/imagen/audio) — esto es tu materia prima para todo lo que sigue.
 5. Implementar un parser muy simple basado en reglas para los patrones más obvios y frecuentes (opcional — puede saltarse si el patrón es demasiado irregular, como ya vimos con tus mensajes reales).
 6. Probar en un chat de prueba (no el real del gimnasio todavía) con mensajes reales copiados de tu export.
 
-**Herramientas/lenguajes:** Meta Cloud API (WhatsApp Business), FastAPI (webhooks), ngrok (para exponer tu servidor local durante desarrollo).
+**Herramientas/lenguajes:** Meta Cloud API (Whatsapp Business), FastAPI (webhooks), ngrok (para exponer tu servidor local durante desarrollo).
 
 **Entregable:** un mensaje enviado al número del bot queda guardado en la base de datos con toda su metadata.
 
@@ -238,7 +238,7 @@ Regla de oro: **no pases a la siguiente fase hasta que la actual funcione de ver
 | ORM / migraciones | SQLAlchemy + Alembic |
 | Validación de datos | Pydantic |
 | LLM | Anthropic API (Claude), tool calling |
-| Mensajería | Meta Cloud API (WhatsApp) |
+| Mensajería | Meta Cloud API (Whatsapp) |
 | Dashboard | Jinja2 + HTMX + Pico.css |
 | Transcripción de audio | Whisper (o similar) |
 | Almacenamiento de archivos | Cloudflare R2 / Backblaze B2 |
@@ -260,7 +260,7 @@ Regla de oro: **no pases a la siguiente fase hasta que la actual funcione de ver
 4. **Docker y Docker Compose** — para correr Postgres y tu app de forma reproducible.
 5. **Testing con pytest** — usando tus propios mensajes reales como casos de prueba.
 6. **Git/GitHub moderno** (branches, PRs) — en paralelo desde el inicio, practicando con el propio repo.
-7. **Integración con APIs externas** (WhatsApp Cloud API) — tu primer contacto con webhooks y APIs de terceros.
+7. **Integración con APIs externas** (Whatsapp Cloud API) — tu primer contacto con webhooks y APIs de terceros.
 8. **LLM APIs: structured outputs y tool calling** — el corazón del proyecto, después de tener el backend sólido.
 9. **Diseño de agentes y evals/guardrails** — cómo medir y mejorar la precisión del agente contra casos reales.
 10. **CI/CD y despliegue** — al final, cuando ya tienes algo que vale la pena poner en producción.
@@ -270,4 +270,4 @@ Regla de oro: **no pases a la siguiente fase hasta que la actual funcione de ver
 
 ## Tiempo total estimado
 
-Como side project a pocas horas por semana: **6–9 meses** de Fase 0 a Fase 8 con un sistema funcionando en producción reemplazando el flujo manual actual. Las Fases 1–3 (backend + dashboard + WhatsApp conectado sin IA) son el hito más importante — ahí ya tienes algo tangible corriendo en el gimnasio, aunque todavía no tenga IA.
+Como side project a pocas horas por semana: **6–9 meses** de Fase 0 a Fase 8 con un sistema funcionando en producción reemplazando el flujo manual actual. Las Fases 1–3 (backend + dashboard + Whatsapp conectado sin IA) son el hito más importante — ahí ya tienes algo tangible corriendo en el gimnasio, aunque todavía no tenga IA.

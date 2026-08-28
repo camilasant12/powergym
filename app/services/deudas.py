@@ -1,10 +1,10 @@
 # app/services/pagos.py (o un archivo nuevo deudas.py, tu decides)
-from App.models.models import Deuda, EstadoDeuda  
+from app.models.models import Deuda, EstadoDeuda  
 from decimal import Decimal
 from sqlalchemy import func
 from sqlalchemy.orm import Session
-from App.models.models import Cliente
-from App.services.eventos import registrar_evento
+from app.models.models import Cliente
+from app.services.eventos import registrar_evento
 
 
 def registrar_deuda(

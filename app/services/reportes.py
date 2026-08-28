@@ -2,7 +2,7 @@ from datetime import date, datetime, time
 from decimal import Decimal
 from sqlalchemy import func as sqlfunc
 from sqlalchemy.orm import Session
-from App.models.models import EstadoPago, Pago
+from app.models.models import EstadoPago, Pago
 
 def get_cierre_diario(db: Session, fecha: date | None = None) -> dict:
     """

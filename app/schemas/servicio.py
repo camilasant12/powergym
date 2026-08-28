@@ -1,6 +1,6 @@
 from decimal import Decimal
 from pydantic import BaseModel, ConfigDict
-from App.models import TipoProductoServicio
+from app.models import TipoProductoServicio
 
 
 class ProductoServicioCreate(BaseModel):
