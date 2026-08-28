@@ -16,7 +16,7 @@ def test_activar_membresia(db):
     db.refresh(cliente)
     db.refresh(mensualidad_membresia)
 
-    membresia = activar_membresia(db, cliente.id, mensualidad_membresia.id)
+    membresia = activar_membresia(db, cliente.id, mensualidad_membresia.id, reportado_por="test", mensaje_original="test")
     assert membresia.fecha_inicio == date.today()
     assert membresia.fecha_fin == date.today() + timedelta(days=mensualidad_membresia.dias)
     assert membresia.estado == EstadoMembresia.ACTIVA
@@ -37,9 +37,9 @@ def test_renovacion_adelantada_no_pierde_dias(db):
     db.refresh(mensualidad_membresia)
 
     # simulamos que ya tiene una membresía activa que vence en 5 días
-    activar_membresia(db, cliente.id, mensualidad_membresia.id)  # vence en 30 días desde hoy
+    activar_membresia(db, cliente.id, mensualidad_membresia.id, reportado_por="test", mensaje_original="test")  # vence en 30 días desde hoy
 
-    nueva = activar_membresia(db, cliente.id, mensualidad_membresia.id)
+    nueva = activar_membresia(db, cliente.id, mensualidad_membresia.id, reportado_por="test", mensaje_original="test")
     membresia_anterior_fecha_fin = date.today() + timedelta(days=mensualidad_membresia.dias)
 
     assert nueva.fecha_inicio == membresia_anterior_fecha_fin + timedelta(days=1)
@@ -72,7 +72,7 @@ def test_renovacion_tardia_no_regala_dias(db):
     db.refresh(mensualidad_membresia)
     db.refresh(vencida)
 
-    nueva = activar_membresia(db, cliente.id, mensualidad_membresia.id)
+    nueva = activar_membresia(db, cliente.id, mensualidad_membresia.id, reportado_por="test", mensaje_original="test")
     assert nueva.fecha_inicio == date.today()
 
 
@@ -86,7 +86,7 @@ def test_get_membership_status_activa(db):
     db.refresh(cliente)
     db.refresh(mensualidad_membresia)
 
-    activar_membresia(db, cliente.id, mensualidad_membresia.id)
+    activar_membresia(db, cliente.id, mensualidad_membresia.id, reportado_por="test", mensaje_original="test")
     status = get_membresia_estado(db, cliente.id)
     assert status["estado"] == "ACTIVA"
     assert status["dias_restantes"] == 30

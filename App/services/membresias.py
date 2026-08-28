@@ -2,6 +2,7 @@ from datetime import date, timedelta
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, func
 from App.models.models import Cliente, Membresia, EstadoMembresia, TipoMembresia, TipoMembresiaEnum
+from App.services.eventos import registrar_evento 
 
 
 def crear_periodo_membresia(
@@ -29,8 +30,14 @@ def obtener_tipo_membresia(db: Session, tipo_membresia_id: int) -> TipoMembresia
         raise ValueError(f"Tipo de membresía id={tipo_membresia_id} no existe o está inactivo")
     return tipo
 
-
-def activar_membresia(db: Session, cliente_id: int, tipo_membresia_id: int) -> Membresia:
+ 
+def activar_membresia(
+        db: Session, 
+        cliente_id: int, 
+        tipo_membresia_id: int,
+        reportado_por: str,
+        mensaje_original: str
+) -> Membresia:
     tipo = obtener_tipo_membresia(db, tipo_membresia_id)
 
     ultima_membresia = (
@@ -53,6 +60,16 @@ def activar_membresia(db: Session, cliente_id: int, tipo_membresia_id: int) -> M
         db, cliente_id, tipo_membresia_id, fecha_inicio=fecha_inicio_nueva, dias=tipo.dias
     )
     db.flush()  # para obtener nueva_membresia.id antes del commit
+    
+
+    registrar_evento(
+        db,
+        tipo="MEMBRESIA_ACTIVADA",
+        cliente_id=cliente_id,
+        reportado_por=reportado_por,
+        mensaje_original=mensaje_original,
+        estado="CONFIRMADO",
+    )
     return nueva_membresia
 
 
