@@ -1,5 +1,12 @@
-from fastapi import APIRouter, Request, HTTPException, Query
+from datetime import datetime, timezone
+import json
 import os
+
+from fastapi import APIRouter, Depends, Request, HTTPException, Query
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.services.mensajes import guardar_mensaje_raw
 
 router = APIRouter(
     prefix="/webhook",
@@ -25,25 +32,52 @@ def verificar_webhook(
 
 
 @router.post("")
-async def recibir_mensaje(request: Request):
+async def recibir_mensaje(
+    request: Request,
+    db: Session = Depends(get_db),
+):
     data = await request.json()
 
     try:
         value = data["entry"][0]["changes"][0]["value"]
+        mensaje_whatsapp = value["messages"][0]
+        telefono = mensaje_whatsapp["from"]
+        tipo = mensaje_whatsapp["type"]
+        timestamp = datetime.fromtimestamp(
+            int(mensaje_whatsapp["timestamp"]),
+            tz=timezone.utc,
+        )
 
-        mensaje = value["messages"][0]
-
-        telefono = mensaje["from"]
-        tipo = mensaje["type"]
+        #descomentar las siguientes líneas si quieres filtrar los números autorizados
+        # if not numero_autorizado(telefono):
+        #     print("Mensaje ignorado: número no autorizado")
+        #     return {"status": "ignored"}
 
         if tipo == "text":
-            texto = mensaje["text"]["body"]
+            contenido = mensaje_whatsapp["text"]["body"]
+        else:
+            contenido_tipo = mensaje_whatsapp.get(tipo)
+            contenido = (
+                json.dumps(contenido_tipo, ensure_ascii=False)
+                if contenido_tipo is not None
+                else json.dumps(mensaje_whatsapp, ensure_ascii=False)
+            )
 
-            print("MENSAJE RECIBIDO")
-            print("Teléfono:", telefono)
-            print("Texto:", texto)
+        guardar_mensaje_raw(
+            db=db,
+            telefono=telefono,
+            tipo=tipo,
+            mensaje=contenido,
+            timestamp=timestamp,
+            payload=data,
+        )
 
-    except (KeyError, IndexError):
-        print("Webhook recibido, pero no contiene un mensaje de texto")
+        db.commit()
+        print("MENSAJE GUARDADO")
+        print(telefono, tipo, contenido)
 
-    return {"status": "ok"}
+    except (KeyError, IndexError, TypeError, ValueError):
+        db.rollback()
+        return {"status": "ignored"}
+
+    return {"status": "ok", "tipo": tipo}

@@ -150,3 +150,13 @@ class Deuda(Base):
     fecha: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     estado: Mapped[EstadoDeuda] = mapped_column(Enum(EstadoDeuda, name="estado_deuda"), default=EstadoDeuda.PENDIENTE)
     pago_id: Mapped[int | None] = mapped_column(ForeignKey("pagos.id"), nullable=True)  # se llena cuando se salda
+
+class MensajeRaw(Base):
+    __tablename__ = "mensajes_raw"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    telefono: Mapped[str] = mapped_column(String(30), nullable=False)
+    tipo: Mapped[str] = mapped_column(nullable=False)
+    mensaje: Mapped[str] = mapped_column(Text, nullable=False)
+    timestamp: Mapped[datetime | None] = mapped_column(DateTime(), nullable=True)
+    payload_raw: Mapped[str] = mapped_column(String(), nullable=False)
