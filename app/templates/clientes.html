@@ -1,0 +1,36 @@
+<!-- app/templates/clientes.html -->
+{% extends "base.html" %}
+{% block title %}Clientes — Power Gym{% endblock %}
+
+{% block content %}
+<h1>Clientes</h1>
+
+<table>
+    <thead>
+        <tr>
+            <th>Nombre</th>
+            <th>Teléfono</th>
+            <th>Estado</th>
+            <th>Vence</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for c in clientes %}
+        <tr>
+            <td>{{ c.nombre }}</td>
+            <td>{{ c.telefono or "—" }}</td>
+            <td>
+                {% if c.estado_membresia.estado == "ACTIVA" %}
+                    <mark>✅ Activa</mark>
+                {% elif c.estado_membresia.estado == "VENCIDA" %}
+                    <mark style="background-color: #f8d7da;">⚠️ Vencida</mark>
+                {% else %}
+                    <span>Sin membresía</span>
+                {% endif %}
+            </td>
+            <td>{{ c.estado_membresia.fecha_fin or "—" }}</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% endblock %}
