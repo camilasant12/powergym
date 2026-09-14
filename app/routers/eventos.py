@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.services.eventos import get_pagos_pendientes_aclaracion
+from app.services.pagos import get_pagos_pendientes_aclaracion
 
 router = APIRouter(
     prefix="/eventos",

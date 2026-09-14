@@ -1,7 +1,7 @@
 # helper para loggear al ledger, usado por los demás
 # app/services/eventos.py
 from sqlalchemy.orm import Session
-from app.models.models import Evento, Pago, EstadoPago
+from app.models.models import Evento
 
 
 def registrar_evento(
@@ -26,11 +26,3 @@ def registrar_evento(
     # así el pago y su evento quedan en la misma transacción (o los dos, o ninguno)
     return evento
 
-def get_pagos_pendientes_aclaracion(db: Session) -> list[Pago]:
-    """Pagos que quedaron sin resolver -- monto no cuadró con las líneas declaradas."""
-    return (
-        db.query(Pago)
-        .filter(Pago.estado == EstadoPago.PENDIENTE_ACLARACION)
-        .order_by(Pago.timestamp.desc())
-        .all()
-    )

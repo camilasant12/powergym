@@ -78,7 +78,6 @@ def registrar_pago(
     db.refresh(pago)
     return pago
 
-# agregar a app/services/pagos.py
 def registrar_venta_producto(
     db: Session,
     monto: Decimal,
@@ -147,3 +146,12 @@ def registrar_pago_parcial(
     )
 
     return {"pago": pago, "deuda": deuda}
+
+def get_pagos_pendientes_aclaracion(db: Session) -> list[Pago]:
+    """Pagos que quedaron sin resolver -- monto no cuadró con las líneas declaradas."""
+    return (
+        db.query(Pago)
+        .filter(Pago.estado == EstadoPago.PENDIENTE_ACLARACION)
+        .order_by(Pago.timestamp.desc())
+        .all()
+    ) 

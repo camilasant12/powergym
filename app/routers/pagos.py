@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.schemas.pagos import PagoCreate, PagoResponse
-from app.services.pagos import registrar_pago
+from app.services.pagos import get_pagos_pendientes_aclaracion, registrar_pago
 
 
 router = APIRouter(
@@ -33,3 +33,7 @@ def crear_pago(
             status_code=400,
             detail=str(e),
         )
+
+@router.get("/pendientes")
+def listar_pendientes(db: Session = Depends(get_db)):
+    return get_pagos_pendientes_aclaracion(db=db)

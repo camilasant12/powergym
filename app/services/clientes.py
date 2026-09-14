@@ -68,4 +68,4 @@ def listar_clientes_con_estado(db: Session) -> list[dict]:
             "telefono": c.telefono,
             "estado_membresia": estado,
         })
-    return resultado
+    return resultado 
