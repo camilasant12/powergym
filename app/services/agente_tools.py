@@ -1,0 +1,214 @@
+# app/services/agente_tools.py
+from sqlalchemy.orm import Session
+from app.services.clientes import buscar_cliente, crear_cliente
+from app.services.membresias import get_membresia_estado, obtener_membresias_por_vencer
+from app.services.deudas import get_customer_balance, listar_clientes_con_deudas, registrar_deuda
+from app.services.reportes import get_cierre_diario
+from app.services.pagos import registrar_pago, registrar_pago_parcial  # ajusta si el nombre real difiere
+
+TOOLS = [
+    # ---------- LECTURA (consultas, sin riesgo) ----------
+    {
+        "name": "buscar_cliente",
+        "description": (
+            "Busca clientes por nombre con tolerancia a errores de tipeo. "
+            "Úsala SIEMPRE antes de registrar un pago, deuda o membresía para "
+            "un cliente existente. Devuelve una lista -- si hay más de un "
+            "resultado, es ambiguo y debes preguntar cuál es."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "nombre": {"type": "string", "description": "Nombre o parte del nombre a buscar"}
+            },
+            "required": ["nombre"],
+        },
+    },
+    {
+        "name": "get_membresia_estado",
+        "description": "Consulta el estado actual de membresía de un cliente (activa/vencida, fecha de vencimiento).",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "cliente_id": {"type": "integer"}
+            },
+            "required": ["cliente_id"],
+        },
+    },
+    {
+        "name": "get_customer_balance",
+        "description": "Consulta el saldo total que un cliente debe (deudas pendientes).",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "cliente_id": {"type": "integer"}
+            },
+            "required": ["cliente_id"],
+        },
+    },
+    {
+        "name": "listar_clientes_con_deudas",
+        "description": "Lista todos los clientes con deudas pendientes y el monto de cada una. Úsala para preguntas tipo '¿quién debe?'.",
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "obtener_membresias_por_vencer",
+        "description": "Lista membresías que vencen pronto o ya vencieron. Úsala para preguntas de vencimientos.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "days": {"type": "integer", "description": "Días hacia adelante a considerar. Por defecto 3.", "default": 3}
+            },
+        },
+    },
+    {
+        "name": "get_cierre_diario",
+        "description": "Consulta el cierre de caja de un día (por defecto hoy), desglosado por método de pago y categoría.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "fecha": {"type": "string", "description": "Fecha en formato YYYY-MM-DD. Si se omite, es hoy."}
+            },
+        },
+    },
+
+    # ---------- ESCRITURA (modifican datos -- requieren confirmación) ----------
+    {
+        "name": "crear_cliente",
+        "description": (
+            "Crea un cliente nuevo. Solo úsala después de confirmar con "
+            "buscar_cliente que no existe ya alguien con nombre muy similar."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "nombre": {"type": "string"},
+                "telefono": {"type": "string"},
+            },
+            "required": ["nombre"],
+        },
+    },
+    {
+        "name": "registrar_pago",
+        "description": (
+            "Registra un pago, posiblemente compuesto (varias líneas: membresía "
+            "+ producto). Cada línea debe tener un tipo (MEMBERSHIP_PAYMENT o "
+            "PRODUCT_SALE), un monto, y según el tipo, el id de tipo de "
+            "membresía o de producto correspondiente. La suma de las líneas "
+            "DEBE coincidir con el monto total, o el sistema lo marcará "
+            "automáticamente para aclaración -- eso es normal y esperado si "
+            "no hay desglose explícito en el mensaje."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "cliente_id": {"type": ["integer", "null"], "description": "Puede ser null si es una venta sin cliente identificado (ej. rutina a un turista)"},
+                "monto_total": {"type": "number"},
+                "metodo_pago": {"type": "string", "enum": ["EFECTIVO", "NEQUI", "QR", "TRANSFERENCIA"]},
+                "lineas": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "tipo": {"type": "string", "enum": ["MEMBERSHIP_PAYMENT", "PRODUCT_SALE"]},
+                            "monto": {"type": "number"},
+                            "tipo_membresia_id": {"type": "integer"},
+                            "producto_servicio_id": {"type": "integer"},
+                        },
+                        "required": ["tipo", "monto"],
+                    },
+                },
+                "reportado_por": {"type": "string"},
+            },
+            "required": ["monto_total", "metodo_pago", "lineas", "reportado_por"],
+        },
+    },
+    {
+        "name": "registrar_pago_parcial",
+        "description": "Registra un abono cuando el monto pagado es menor al esperado; el resto queda como deuda.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "cliente_id": {"type": "integer"},
+                "monto_pagado": {"type": "number"},
+                "monto_esperado": {"type": "number"},
+                "metodo_pago": {"type": "string", "enum": ["EFECTIVO", "NEQUI", "QR", "TRANSFERENCIA"]},
+                "tipo_membresia_id": {"type": "integer"},
+                "producto_servicio_id": {"type": "integer"},
+                "reportado_por": {"type": "string"},
+            },
+            "required": ["cliente_id", "monto_pagado", "monto_esperado", "metodo_pago", "reportado_por"],
+        },
+    },
+    {
+        "name": "registrar_deuda",
+        "description": "Registra una deuda pura, sin pago asociado (ej. 'Juan queda debiendo 20').",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "cliente_id": {"type": "integer"},
+                "monto": {"type": "number"},
+                "concepto": {"type": "string"},
+                "reportado_por": {"type": "string"},
+            },
+            "required": ["cliente_id", "monto", "reportado_por"],
+        },
+    },
+]
+
+
+TOOLS_LECTURA = {"buscar_cliente", "get_membresia_estado", "get_customer_balance",
+                  "listar_clientes_con_deudas", "obtener_membresias_por_vencer", "get_cierre_diario"}
+
+TOOLS_ESCRITURA = {"crear_cliente", "registrar_pago", "registrar_pago_parcial", "registrar_deuda"}
+
+
+def ejecutar_tool(db: Session, nombre_tool: str, argumentos: dict, mensaje_original: str) -> dict:
+    """Despacha la ejecución de una tool según su nombre. Inyecta mensaje_original
+    donde corresponde, en vez de confiar en que el LLM lo copie."""
+
+    if nombre_tool == "buscar_cliente":
+        resultado = buscar_cliente(db, nombre_buscado=argumentos["nombre"])
+        return {"clientes": [{"id": c.id, "nombre": c.nombre} for c in resultado]}
+
+    elif nombre_tool == "get_membresia_estado":
+        return get_membresia_estado(db, cliente_id=argumentos["cliente_id"])
+
+    elif nombre_tool == "get_customer_balance":
+        saldo = get_customer_balance(db, cliente_id=argumentos["cliente_id"])
+        return {"saldo": str(saldo)}
+
+    elif nombre_tool == "listar_clientes_con_deudas":
+        return {"deudores": listar_clientes_con_deudas(db)}
+
+    elif nombre_tool == "obtener_membresias_por_vencer":
+        return {"membresias": obtener_membresias_por_vencer(db, days=argumentos.get("days", 3))}
+
+    elif nombre_tool == "get_cierre_diario":
+        return get_cierre_diario(db, fecha=argumentos.get("fecha"))
+
+    elif nombre_tool == "crear_cliente":
+        cliente = crear_cliente(db, nombre=argumentos["nombre"], telefono=argumentos.get("telefono"))
+        return {"cliente_id": cliente.id, "nombre": cliente.nombre}
+
+    elif nombre_tool == "registrar_pago":
+        pago = registrar_pago(
+            db,
+            cliente_id=argumentos.get("cliente_id"),
+            monto_total=argumentos["monto_total"],
+            metodo_pago=argumentos["metodo_pago"],
+            lineas=argumentos["lineas"],
+            reportado_por=argumentos["reportado_por"],
+            mensaje_original=mensaje_original,  # inyectado aquí, no por el LLM
+        )
+        return {"pago_id": pago.id, "estado": pago.estado.value}
+
+    elif nombre_tool == "registrar_pago_parcial":
+        resultado = registrar_pago_parcial(db, mensaje_original=mensaje_original, **argumentos)
+        return {"pago_id": resultado["pago"].id, "deuda_id": resultado["deuda"].id}
+
+    elif nombre_tool == "registrar_deuda":
+        deuda = registrar_deuda(db, mensaje_original=mensaje_original, **argumentos)
+        return {"deuda_id": deuda.id}
+
+    raise ValueError(f"Tool desconocida: {nombre_tool}")
