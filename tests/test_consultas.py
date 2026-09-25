@@ -71,9 +71,9 @@ def test_listar_clientes_con_deudas_groups_only_pending_debts(query_db):
     result = listar_clientes_con_deudas(query_db)
 
     assert len(result) == 1
-    assert result[0]["nombre"] == "Ana"
-    assert result[0]["saldo_pendiente"] == Decimal("15000.00")
-    assert result[0]["cantidad_deudas"] == 2
+    assert result[0]["cliente_nombre"] == "Ana"
+    assert result[0]["total_debe"] == Decimal("15000.00")
+    assert len(result[0]["detalle"]) == 2
 
 
 def test_get_daily_close_uses_only_confirmed_payments_for_day(query_db):
@@ -97,11 +97,11 @@ def test_get_daily_close_uses_only_confirmed_payments_for_day(query_db):
     ])
     query_db.commit()
 
-    result = get_cierre_diario(query_db, day=dia)
+    result = get_cierre_diario(query_db, fecha=dia)
 
-    assert result["total"] == Decimal("55000.00")
-    assert result["por_metodo"] == {"NEQUI": Decimal("55000.00")}
+    assert result["total_general"] == Decimal("55000.00")
+    assert result["por_metodo_pago"] == {"NEQUI": Decimal("55000.00")}
     assert result["por_categoria"] == {
-        "MEMBRESIA": Decimal("50000.00"),
+        "GYM": Decimal("50000.00"),
         "PRODUCTO": Decimal("5000.00"),
     }

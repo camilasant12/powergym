@@ -6,6 +6,9 @@ from sqlalchemy.orm import Session
 
 from app.services.agente_tools import TOOLS, TOOLS_ESCRITURA, ejecutar_tool
 from app.services.catalogo import obtener_catalogo_para_prompt  # lo armamos abajo
+from app.services.confirmaciones import guardar_accion_pendiente
+from app.services.agente_tools import formatear_confirmacion
+from app.services.aclaraciones import guardar_aclaracion
 
 client = Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
 
@@ -68,3 +71,42 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str) -> 
             "tipo": "consulta_resuelta",
             "contenido": resultado,
         }
+
+# app/services/agente.py (agregar)
+def procesar_respuesta_aclaracion(db: Session, aclaracion, respuesta_texto: str, reportado_por: str) -> dict:
+    mensaje_combinado = (
+        f"Mensaje original: \"{aclaracion.mensaje_original}\"\n"
+        f"Pregunta que se hizo: \"{aclaracion.pregunta_generada}\"\n"
+        f"Respuesta recibida: \"{respuesta_texto}\""
+    )
+    resultado = procesar_mensaje_con_agente(db, mensaje_combinado, reportado_por=reportado_por)
+    return resultado
+
+
+def manejar_resultado_agente(db: Session, resultado_agente: dict, telefono: str,
+                               contenido: str, reportado_por: str) -> dict:
+    """
+    Toma el resultado de procesar_mensaje_con_agente() o procesar_respuesta_aclaracion()
+    y decide qué hacer según su tipo: guardar acción pendiente, guardar nueva
+    aclaración, o devolver la consulta ya resuelta. Centraliza esta lógica para
+    no duplicarla entre el flujo de mensaje nuevo y el flujo de respuesta a
+    aclaración -- ambos terminan aquí.
+    """
+    if resultado_agente["tipo"] == "accion_pendiente_confirmacion":
+        datos = resultado_agente["contenido"]
+        guardar_accion_pendiente(
+            db, telefono=telefono, tool=datos["tool"], argumentos=datos["argumentos"],
+            mensaje_original=datos["mensaje_original"], reportado_por=datos["reportado_por"],
+        )
+        mensaje_confirmacion = formatear_confirmacion(datos["tool"], datos["argumentos"])
+        return {"status": "esperando_confirmacion", "mensaje_bot": mensaje_confirmacion}
+
+    elif resultado_agente["tipo"] == "consulta_resuelta":
+        return {"status": "consulta_resuelta", "resultado": resultado_agente["contenido"]}
+
+    else:  # ambigua -- incluye el caso de una aclaración que sigue sin resolverse
+        guardar_aclaracion(
+            db, telefono=telefono, mensaje_original=contenido,
+            pregunta_generada=resultado_agente["contenido"], reportado_por=reportado_por,
+        )
+        return {"status": "ambigua_guardada", "mensaje_bot": resultado_agente["contenido"]}

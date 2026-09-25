@@ -212,3 +212,32 @@ def ejecutar_tool(db: Session, nombre_tool: str, argumentos: dict, mensaje_origi
         return {"deuda_id": deuda.id}
 
     raise ValueError(f"Tool desconocida: {nombre_tool}")
+ 
+def formatear_confirmacion(tool: str, argumentos: dict) -> str:
+    if tool == "registrar_pago":
+        lineas_texto = []
+        for linea in argumentos.get("lineas", []):
+            if linea["tipo"] == "MEMBERSHIP_PAYMENT":
+                lineas_texto.append(f"membresía: ${linea['monto']}")
+            elif linea["tipo"] == "PRODUCT_SALE":
+                lineas_texto.append(f"producto: ${linea['monto']}")
+        detalle = ", ".join(lineas_texto)
+        return (
+            f"Voy a registrar un pago de ${argumentos['monto_total']} "
+            f"por {argumentos['metodo_pago']} ({detalle}). ¿Confirmas? (sí/no)"
+        )
+
+    elif tool == "registrar_deuda":
+        return f"Voy a registrar una deuda de ${argumentos['monto']}. ¿Confirmas? (sí/no)"
+
+    elif tool == "registrar_pago_parcial":
+        return (
+            f"Voy a registrar un abono de ${argumentos['monto_pagado']} "
+            f"(de ${argumentos['monto_esperado']} esperados, quedaría debiendo "
+            f"${argumentos['monto_esperado'] - argumentos['monto_pagado']}). ¿Confirmas? (sí/no)"
+        )
+
+    elif tool == "crear_cliente":
+        return f"Voy a crear un cliente nuevo: {argumentos['nombre']}. ¿Confirmas? (sí/no)"
+
+    return "¿Confirmas esta operación? (sí/no)"

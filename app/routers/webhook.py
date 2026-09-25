@@ -8,7 +8,9 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.services.comandos import detectar_comando, ejecutar_comando
 from app.services.mensajes import guardar_mensaje_raw
-from tests.conftest import db
+from app.services.confirmaciones import hay_accion_pendiente, procesar_respuesta_confirmacion
+from app.services.agente import manejar_resultado_agente, procesar_mensaje_con_agente, procesar_respuesta_aclaracion
+from app.services.aclaraciones import hay_aclaracion_pendiente, resolver_aclaracion
 
 router = APIRouter(
     prefix="/webhook",
@@ -50,7 +52,7 @@ async def recibir_mensaje(
             tz=timezone.utc,
         )
 
-        #descomentar las siguientes líneas si quieres filtrar los números autorizados
+        # descomentar las siguientes líneas si quieres filtrar los números autorizados
         # if not numero_autorizado(telefono):
         #     print("Mensaje ignorado: número no autorizado")
         #     return {"status": "ignored"}
@@ -65,18 +67,8 @@ async def recibir_mensaje(
                 else json.dumps(mensaje_whatsapp, ensure_ascii=False)
             )
 
-        ##Esto es para detectar si el mensaje es un comando conocido y ejecutarlo y no ponerle toda la 
-        ##carga al modelo IA
-        if tipo == "text":
-            comando = detectar_comando(contenido)
-            if comando is not None:
-                respuesta = ejecutar_comando(db, comando)
-                print(f"COMANDO DETECTADO: {comando} -> {respuesta}")
-                # aquí, en el futuro (Fase 3 completa), se envía `respuesta`
-                # de vuelta por la API de WhatsApp. Por ahora, solo la logueamos.
-                return {"status": "comando_resuelto", "comando": comando.value}
-        
-
+        # todo mensaje entrante se guarda crudo antes de procesarlo, para tener
+        # trazabilidad aunque el agente o las aclaraciones fallen después.
         guardar_mensaje_raw(
             db=db,
             telefono=telefono,
@@ -85,10 +77,54 @@ async def recibir_mensaje(
             timestamp=timestamp,
             payload=data,
         )
-
         db.commit()
         print("MENSAJE GUARDADO")
         print(telefono, tipo, contenido)
+
+        if tipo == "text":
+            # 1. ¿Hay una aclaración esperando respuesta? -- máxima prioridad,
+            #    porque el mensaje que llega probablemente responde a eso.
+            aclaracion_pendiente = hay_aclaracion_pendiente(db, telefono)
+            if aclaracion_pendiente is not None:
+                resolver_aclaracion(db, aclaracion_pendiente.id, respuesta=contenido)
+                resultado_agente = procesar_respuesta_aclaracion(
+                    db, aclaracion_pendiente, contenido, reportado_por=telefono
+                )
+                resultado_final = manejar_resultado_agente(
+                    db, resultado_agente, telefono=telefono, contenido=contenido, reportado_por=telefono
+                )
+                print(f"ACLARACIÓN PROCESADA: {resultado_final}")
+                return resultado_final
+
+            # 2. ¿Hay una acción esperando confirmación (sí/no)?
+            accion_pendiente = hay_accion_pendiente(db, telefono)
+            if accion_pendiente is not None:
+                resultado_confirmacion = procesar_respuesta_confirmacion(db, telefono, contenido)
+                if resultado_confirmacion["tipo"] == "ejecutada":
+                    print(f"ACCIÓN CONFIRMADA Y EJECUTADA: {resultado_confirmacion['resultado']}")
+                    return {"status": "accion_ejecutada"}
+                elif resultado_confirmacion["tipo"] == "rechazada":
+                    print("ACCIÓN RECHAZADA POR EL USUARIO")
+                    return {"status": "accion_rechazada"}
+                # si es "no_es_respuesta", cae al flujo normal de abajo (no hacemos return)
+
+            # 3. Comando fijo (cierre, deudores, etc.) -- solo si no hay nada pendiente
+            comando = detectar_comando(contenido)
+            if comando is not None:
+                respuesta = ejecutar_comando(db, comando)
+                print(f"COMANDO DETECTADO: {comando} -> {respuesta}")
+                return {"status": "comando_resuelto", "comando": comando.value}
+
+            # 4. Mensaje nuevo normal -- pasa al agente
+            resultado_agente = procesar_mensaje_con_agente(db, contenido, reportado_por=telefono)
+            resultado_final = manejar_resultado_agente(
+                db, resultado_agente, telefono=telefono, contenido=contenido, reportado_por=telefono
+            )
+            print(f"MENSAJE PROCESADO: {resultado_final}")
+            return resultado_final
+
+        # tipo distinto de "text" (imagen, audio, etc.) -- ya quedó guardado crudo,
+        # el pipeline multimodal (Fase 5) todavía no lo procesa.
 
     except (KeyError, IndexError, TypeError, ValueError):
         db.rollback()

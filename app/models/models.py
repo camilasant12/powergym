@@ -2,7 +2,7 @@ import enum
 from datetime import datetime, date
 from decimal import Decimal
 
-from sqlalchemy import String, Text, Numeric, Date, DateTime, ForeignKey, Enum
+from sqlalchemy import JSON, String, Text, Numeric, Date, DateTime, ForeignKey, Enum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
 
@@ -138,6 +138,8 @@ class TipoMembresia(Base):
     precio_referencia: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     activo: Mapped[bool] = mapped_column(default=True)
 
+
+# app/models/models.py, dentro de la clase Deuda
 class Deuda(Base):
     __tablename__ = "deudas"
 
@@ -149,7 +151,9 @@ class Deuda(Base):
     mensaje_original: Mapped[str | None] = mapped_column(Text, nullable=True)
     fecha: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     estado: Mapped[EstadoDeuda] = mapped_column(Enum(EstadoDeuda, name="estado_deuda"), default=EstadoDeuda.PENDIENTE)
-    pago_id: Mapped[int | None] = mapped_column(ForeignKey("pagos.id"), nullable=True)  # se llena cuando se salda
+    pago_id: Mapped[int | None] = mapped_column(ForeignKey("pagos.id"), nullable=True)
+
+    cliente: Mapped["Cliente"] = relationship()  # <- AGREGAR ESTA LÍNEA
 
 class MensajeRaw(Base):
     __tablename__ = "mensajes_raw"
@@ -160,3 +164,47 @@ class MensajeRaw(Base):
     mensaje: Mapped[str] = mapped_column(Text, nullable=False)
     timestamp: Mapped[datetime | None] = mapped_column(DateTime(), nullable=True)
     payload_raw: Mapped[str] = mapped_column(String(), nullable=False)
+
+##Tabla de acciones pentientes
+class EstadoAccionPendiente(str, enum.Enum):
+    ESPERANDO_CONFIRMACION = "ESPERANDO_CONFIRMACION"
+    CONFIRMADA = "CONFIRMADA"
+    RECHAZADA = "RECHAZADA"
+    EXPIRADA = "EXPIRADA"
+
+
+class AccionPendiente(Base):
+    __tablename__ = "acciones_pendientes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    telefono: Mapped[str] = mapped_column(String(30), nullable=False)
+    tool: Mapped[str] = mapped_column(String(50), nullable=False)
+    argumentos: Mapped[dict] = mapped_column(JSON, nullable=False)
+    mensaje_original: Mapped[str] = mapped_column(Text, nullable=False)
+    reportado_por: Mapped[str] = mapped_column(String(50), nullable=False)
+    estado: Mapped[EstadoAccionPendiente] = mapped_column(
+        Enum(EstadoAccionPendiente, name="estado_accion_pendiente"),
+        default=EstadoAccionPendiente.ESPERANDO_CONFIRMACION,
+    )
+    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+##Tabla de aclaraciones
+class EstadoAclaracion(str, enum.Enum):
+    PENDIENTE = "PENDIENTE"
+    RESUELTA = "RESUELTA"
+
+
+class Aclaracion(Base):
+    __tablename__ = "aclaraciones"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    telefono: Mapped[str] = mapped_column(String(30), nullable=False)
+    mensaje_original: Mapped[str] = mapped_column(Text, nullable=False)
+    pregunta_generada: Mapped[str] = mapped_column(Text, nullable=False)
+    reportado_por: Mapped[str] = mapped_column(String(50), nullable=False)
+    estado: Mapped[EstadoAclaracion] = mapped_column(
+        Enum(EstadoAclaracion, name="estado_aclaracion"), default=EstadoAclaracion.PENDIENTE
+    )
+    respuesta: Mapped[str | None] = mapped_column(Text, nullable=True)
+    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    resuelto_timestamp: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

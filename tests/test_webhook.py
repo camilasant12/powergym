@@ -8,9 +8,16 @@ from sqlalchemy.pool import StaticPool
 from app.database import Base, get_db
 from app.main import app
 from app.models.models import MensajeRaw
+from app.routers import webhook
 
 
-def test_webhook_guarda_mensaje_raw():
+def test_webhook_guarda_mensaje_raw(monkeypatch):
+    # evita llamar a la API real de Claude durante el test
+    monkeypatch.setattr(
+        webhook, "procesar_mensaje_con_agente",
+        lambda db, contenido, reportado_por: {"tipo": "consulta_resuelta", "contenido": "ok"},
+    )
+
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -52,4 +59,4 @@ def test_webhook_guarda_mensaje_raw():
         Base.metadata.drop_all(engine)
 
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "tipo": "text"}
+    assert response.json() == {"status": "consulta_resuelta", "resultado": "ok"}
