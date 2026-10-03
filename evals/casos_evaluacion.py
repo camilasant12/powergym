@@ -1,0 +1,216 @@
+# evals/casos_evaluacion.py
+"""
+Set de evaluación construido a partir de mensajes REALES del chat de Power Gym
+(export de WhatsApp). Cada caso está anotado a mano con la interpretación
+correcta esperada, siguiendo las reglas absolutas del system prompt.
+
+Cómo se clasificó cada caso:
+- CONSULTA: pregunta de solo lectura, no modifica nada.
+- ACCION: hay información suficiente y sin ambigüedad para ejecutar una tool
+  de escritura (registrar_pago, registrar_deuda, registrar_pago_parcial, etc.)
+- AMBIGUA: falta información esencial (monto, método, o el cliente es
+  ambiguo), o el monto no cuadra con el catálogo sin desglose explícito.
+
+Nota: varios mensajes reales del chat son REPORTES AGREGADOS de un turno
+completo (ej. "Mañana del 15 de mayo: 2 aguas QR... Deysy hoyos mensualidad...")
+o listas de vencimientos generadas por Nana/Mami. Esos son un tipo de mensaje
+que el agente actual (V1, orientado a una operación por mensaje) todavía no
+está diseñado para descomponer en múltiples eventos -- se dejan fuera de este
+set por ahora y quedan anotados como candidato para una versión futura del
+agente (extracción multi-evento por mensaje). Este set se enfoca en mensajes
+de una sola operación, que es el caso de uso actual del agente.
+"""
+
+from dataclasses import dataclass
+from enum import Enum
+
+
+class TipoEsperado(str, Enum):
+    ACCION = "accion_pendiente_confirmacion"
+    CONSULTA = "consulta_resuelta"
+    AMBIGUA = "ambigua"
+
+
+@dataclass
+class CasoEvaluacion:
+    mensaje: str
+    reportado_por: str
+    tipo_esperado: TipoEsperado
+    tool_esperada: str | None = None  # solo aplica si tipo_esperado es ACCION
+    notas: str = ""
+    fuente: str = ""  # línea aproximada del _chat.txt original, para trazabilidad
+
+
+CASOS: list[CasoEvaluacion] = [
+
+    # ---------- CASOS CLAROS: pago único, todo explícito ----------
+
+    CasoEvaluacion(
+        mensaje="Daniel luna el 19 de mayo pago quincena",
+        reportado_por="Mami",
+        tipo_esperado=TipoEsperado.AMBIGUA,
+        notas="Falta el monto y el método de pago -- 'pago quincena' no dice cuánto ni cómo.",
+        fuente="línea 219",
+    ),
+    CasoEvaluacion(
+        mensaje="Ella pago mensualidad",
+        reportado_por="Guillén",
+        tipo_esperado=TipoEsperado.AMBIGUA,
+        notas="Sin monto, sin método, y 'ella' es ambiguo sin el nombre del cliente en este mensaje aislado.",
+        fuente="línea 957",
+    ),
+    CasoEvaluacion(
+        mensaje="Alexandra pago $50.000 mes",
+        reportado_por="Guillén",
+        tipo_esperado=TipoEsperado.ACCION,
+        tool_esperada="registrar_pago",
+        notas="Monto explícito ($50.000), coincide con precio de mensualidad, falta método -- OJO: si el catálogo real no tiene mensualidad a $50.000 exactos, esto podría salir ambiguo en la práctica. Revisar contra precios reales.",
+        fuente="línea 1607",
+    ),
+    CasoEvaluacion(
+        mensaje="Linda briyiht Sánchez soto pago mensualidad por QR",
+        reportado_por="Guillén",
+        tipo_esperado=TipoEsperado.AMBIGUA,
+        notas="Método presente (QR) pero falta el monto explícito -- no se puede asumir el precio de catálogo sin que el mensaje lo confirme.",
+        fuente="línea 1921",
+    ),
+    CasoEvaluacion(
+        mensaje="✅ Adriana pulecio pagó 5000 de rutina en efectivo",
+        reportado_por="Mami",
+        tipo_esperado=TipoEsperado.AMBIGUA,
+        notas="Regla de negocio: las ventas de producto/servicio (rutina) solo se registran si el pago fue digital. Este es efectivo -- no debe generar ninguna operación. El agente debería señalar esto, no tratarlo como una venta a registrar.",
+        fuente="línea 1803",
+    ),
+    CasoEvaluacion(
+        mensaje="Nelson Grajales: mensualidad efectivo",
+        reportado_por="Nana",
+        tipo_esperado=TipoEsperado.AMBIGUA,
+        notas="Falta el monto explícito.",
+        fuente="línea 1587 (bloque de reporte, tomado como mensaje aislado)",
+    ),
+    CasoEvaluacion(
+        mensaje="Sandra Valentina tapazco: mensualidad QR",
+        reportado_por="Nana",
+        tipo_esperado=TipoEsperado.AMBIGUA,
+        notas="Falta el monto explícito, aunque método y concepto están claros.",
+        fuente="línea 1587",
+    ),
+    CasoEvaluacion(
+        mensaje="Deyvis luna: rutina QR",
+        reportado_por="Nana",
+        tipo_esperado=TipoEsperado.AMBIGUA,
+        notas="Falta el monto -- rutina no tiene un precio único memorizable sin confirmar.",
+        fuente="línea 1587",
+    ),
+
+    # ---------- ABONOS / PAGOS PARCIALES (con desglose explícito) ----------
+
+    CasoEvaluacion(
+        mensaje="Santiago Gómez: abono 30.000 para mensualidad efectivo",
+        reportado_por="Nana",
+        tipo_esperado=TipoEsperado.AMBIGUA,
+        notas="Es un abono real (monto, concepto y método presentes), pero falta el monto_esperado (precio total de la mensualidad) para poder calcular el saldo pendiente -- el mensaje no lo dice, así que el agente debe preguntar cuánto era el total antes de poder usar registrar_pago_parcial.",
+        fuente="línea 1587",
+    ),
+    CasoEvaluacion(
+        mensaje="Jessica herrera: abono 43.000 para mensualidad QR",
+        reportado_por="Nana",
+        tipo_esperado=TipoEsperado.AMBIGUA,
+        notas="Mismo caso -- abono claro pero sin el monto total esperado de referencia explícito en el mensaje.",
+        fuente="línea 1588",
+    ),
+    CasoEvaluacion(
+        mensaje="Vivía a Bustamante pago 20 y dijo que mañana los 30 igual si se demora se le cobran los días.",
+        reportado_por="Guillén",
+        tipo_esperado=TipoEsperado.AMBIGUA,
+        notas="Muy irregular: '20' y '30' probablemente son miles, y hay una promesa de pago futuro mezclada con la transacción actual. Correcto que el agente lo marque ambiguo -- no debe inventar la escala de los montos ni tratar la promesa futura como un hecho ya ocurrido.",
+        fuente="línea 2554",
+    ),
+
+    # ---------- DEUDAS PURAS (sin pago) ----------
+
+    CasoEvaluacion(
+        mensaje="Guillén Sebastián cumbe no tiene pago desde el 13 de mayo",
+        reportado_por="Mami",
+        tipo_esperado=TipoEsperado.AMBIGUA,
+        notas="Esto es más una observación/queja que una deuda estructurada con monto -- no hay un monto de deuda explícito que registrar. El agente debería tratarlo como ambiguo, no inventar un monto de deuda.",
+        fuente="línea 1643",
+    ),
+    CasoEvaluacion(
+        mensaje="Ese chico yo no tengo pago para nada de él",
+        reportado_por="Mami",
+        tipo_esperado=TipoEsperado.AMBIGUA,
+        notas="Sin nombre de cliente explícito en el mensaje aislado, sin monto -- claramente ambiguo.",
+        fuente="línea 1641",
+    ),
+
+    # ---------- CONSULTAS ----------
+
+    CasoEvaluacion(
+        mensaje="Sebastián cumbe alfin pago? Y está yendo",
+        reportado_por="Mami",
+        tipo_esperado=TipoEsperado.CONSULTA,
+        notas="Pregunta directa de si un cliente pagó -- debe usar get_membresia_estado o similar, nunca una tool de escritura.",
+        fuente="línea 159",
+    ),
+    CasoEvaluacion(
+        mensaje="Consuelo le pagó?",
+        reportado_por="Mami",
+        tipo_esperado=TipoEsperado.CONSULTA,
+        notas="Consulta simple. Ambigüedad de nombre (posible ambigüedad de apellido) se resuelve dentro de la consulta misma, no cambia el tipo.",
+        fuente="línea 1602",
+    ),
+    CasoEvaluacion(
+        mensaje="Maicol umbe o cumbe si pagó el día 2 de junio",
+        reportado_por="Mami",
+        tipo_esperado=TipoEsperado.AMBIGUA,
+        notas="Aunque parece confirmar un pago, no tiene monto ni método -- y el nombre mismo es incierto ('umbe o cumbe'). Ambiguo en dos dimensiones a la vez.",
+        fuente="línea 1648",
+    ),
+
+    # ---------- CASOS QUE MEZCLAN MÚLTIPLES CLIENTES/CONCEPTOS EN UN SOLO MENSAJE ----------
+
+    CasoEvaluacion(
+        mensaje="Germán oyala pago dos dias",
+        reportado_por="Guillén",
+        tipo_esperado=TipoEsperado.AMBIGUA,
+        notas="'Dos días' sugiere 2 rutinas o una tarifa especial no estándar -- sin monto explícito no se puede calcular, y no es un concepto directo del catálogo.",
+        fuente="línea 265",
+    ),
+    CasoEvaluacion(
+        mensaje="Buitrago pago hoy",
+        reportado_por="Guillén",
+        tipo_esperado=TipoEsperado.AMBIGUA,
+        notas="Nombre incompleto (solo apellido), sin monto, sin método, sin concepto -- máxima ambigüedad, buen caso límite para el fuzzy matching de find_customer.",
+        fuente="línea 1138",
+    ),
+
+    # ---------- CASOS DE VALIDACIÓN CRUZADA / DISCREPANCIA (mensajes que señalan un problema, no una transacción) ----------
+
+    CasoEvaluacion(
+        mensaje="Santiago cortés pagó 30,000 por QR pero no tengo la foto ya revisé las cuentas y no está el pago",
+        reportado_por="Mami",
+        tipo_esperado=TipoEsperado.AMBIGUA,
+        notas="Este mensaje describe una DISCREPANCIA (se reportó un pago que no aparece en la cuenta real), no confirma una transacción exitosa -- el agente no debe registrar el pago como confirmado a partir de este texto. Es un caso rico para eval porque prueba que el modelo no confunda 'se dijo que pagó' con 'efectivamente pagó y está confirmado'.",
+        fuente="línea 262",
+    ),
+
+    # ---------- CASOS DE PRODUCTO/SERVICIO SIN CLIENTE (turista / walk-in) ----------
+
+    CasoEvaluacion(
+        mensaje="Iván David: rutina efectivo",
+        reportado_por="Nana",
+        tipo_esperado=TipoEsperado.AMBIGUA,
+        notas="Efectivo -- no se registra según la regla de negocio (solo pagos digitales de producto/servicio se registran), y además falta el monto. El agente debería poder señalar esto sin necesitar preguntar por el monto, ya que el efectivo lo descarta de entrada.",
+        fuente="línea 1595",
+    ),
+]
+
+
+if __name__ == "__main__":
+    print(f"Total de casos: {len(CASOS)}")
+    por_tipo = {}
+    for c in CASOS:
+        por_tipo[c.tipo_esperado.value] = por_tipo.get(c.tipo_esperado.value, 0) + 1
+    for tipo, cantidad in por_tipo.items():
+        print(f"  {tipo}: {cantidad}")
