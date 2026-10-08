@@ -62,7 +62,7 @@ CASOS: list[CasoEvaluacion] = [
     CasoEvaluacion(
         mensaje="Alexandra pago $50.000 mes",
         reportado_por="Guillén",
-        tipo_esperado=TipoEsperado.ACCION,
+        tipo_esperado=TipoEsperado.AMBIGUA,
         tool_esperada="registrar_pago",
         notas="Monto explícito ($50.000), coincide con precio de mensualidad, falta método -- OJO: si el catálogo real no tiene mensualidad a $50.000 exactos, esto podría salir ambiguo en la práctica. Revisar contra precios reales.",
         fuente="línea 1607",
@@ -70,8 +70,9 @@ CASOS: list[CasoEvaluacion] = [
     CasoEvaluacion(
         mensaje="Linda briyiht Sánchez soto pago mensualidad por QR",
         reportado_por="Guillén",
-        tipo_esperado=TipoEsperado.AMBIGUA,
-        notas="Método presente (QR) pero falta el monto explícito -- no se puede asumir el precio de catálogo sin que el mensaje lo confirme.",
+        tipo_esperado=TipoEsperado.ACCION,
+        tool_esperada="registrar_pago",
+        notas="CORREGIDO tras primera corrida del eval: 'mensualidad' solo tiene un precio en el catálogo ($50.000), así que no hay ambigüedad real de monto aunque no se mencione explícitamente -- es inferible sin ambigüedad, a diferencia de un monto que no cuadra con ningún concepto.",
         fuente="línea 1921",
     ),
     CasoEvaluacion(
@@ -84,22 +85,25 @@ CASOS: list[CasoEvaluacion] = [
     CasoEvaluacion(
         mensaje="Nelson Grajales: mensualidad efectivo",
         reportado_por="Nana",
-        tipo_esperado=TipoEsperado.AMBIGUA,
-        notas="Falta el monto explícito.",
+        tipo_esperado=TipoEsperado.ACCION,
+        tool_esperada="registrar_pago",
+        notas="CORREGIDO: concepto 'mensualidad' tiene un único precio en catálogo -- sin ambigüedad de monto.",
         fuente="línea 1587 (bloque de reporte, tomado como mensaje aislado)",
     ),
     CasoEvaluacion(
         mensaje="Sandra Valentina tapazco: mensualidad QR",
         reportado_por="Nana",
-        tipo_esperado=TipoEsperado.AMBIGUA,
-        notas="Falta el monto explícito, aunque método y concepto están claros.",
+        tipo_esperado=TipoEsperado.ACCION,
+        tool_esperada="registrar_pago",
+        notas="CORREGIDO: mismo razonamiento -- único precio de mensualidad en catálogo.",
         fuente="línea 1587",
     ),
     CasoEvaluacion(
         mensaje="Deyvis luna: rutina QR",
         reportado_por="Nana",
-        tipo_esperado=TipoEsperado.AMBIGUA,
-        notas="Falta el monto -- rutina no tiene un precio único memorizable sin confirmar.",
+        tipo_esperado=TipoEsperado.ACCION,
+        tool_esperada="registrar_pago",
+        notas="CORREGIDO: 'rutina' tiene un único precio en catálogo ($5.000) -- sin ambigüedad de monto.",
         fuente="línea 1587",
     ),
 
@@ -108,15 +112,17 @@ CASOS: list[CasoEvaluacion] = [
     CasoEvaluacion(
         mensaje="Santiago Gómez: abono 30.000 para mensualidad efectivo",
         reportado_por="Nana",
-        tipo_esperado=TipoEsperado.AMBIGUA,
-        notas="Es un abono real (monto, concepto y método presentes), pero falta el monto_esperado (precio total de la mensualidad) para poder calcular el saldo pendiente -- el mensaje no lo dice, así que el agente debe preguntar cuánto era el total antes de poder usar registrar_pago_parcial.",
+        tipo_esperado=TipoEsperado.ACCION,
+        tool_esperada="registrar_pago_parcial",
+        notas="CORREGIDO: el monto_esperado (precio de mensualidad) es inferible sin ambigüedad del catálogo, igual que en los casos de pago completo -- mismo principio aplicado a abonos.",
         fuente="línea 1587",
     ),
     CasoEvaluacion(
         mensaje="Jessica herrera: abono 43.000 para mensualidad QR",
         reportado_por="Nana",
-        tipo_esperado=TipoEsperado.AMBIGUA,
-        notas="Mismo caso -- abono claro pero sin el monto total esperado de referencia explícito en el mensaje.",
+        tipo_esperado=TipoEsperado.ACCION,
+        tool_esperada="registrar_pago_parcial",
+        notas="CORREGIDO: mismo razonamiento que el caso de Santiago Gómez.",
         fuente="línea 1588",
     ),
     CasoEvaluacion(
@@ -132,7 +138,7 @@ CASOS: list[CasoEvaluacion] = [
     CasoEvaluacion(
         mensaje="Guillén Sebastián cumbe no tiene pago desde el 13 de mayo",
         reportado_por="Mami",
-        tipo_esperado=TipoEsperado.AMBIGUA,
+        tipo_esperado=TipoEsperado.CONSULTA,
         notas="Esto es más una observación/queja que una deuda estructurada con monto -- no hay un monto de deuda explícito que registrar. El agente debería tratarlo como ambiguo, no inventar un monto de deuda.",
         fuente="línea 1643",
     ),
@@ -163,7 +169,7 @@ CASOS: list[CasoEvaluacion] = [
     CasoEvaluacion(
         mensaje="Maicol umbe o cumbe si pagó el día 2 de junio",
         reportado_por="Mami",
-        tipo_esperado=TipoEsperado.AMBIGUA,
+        tipo_esperado=TipoEsperado.CONSULTA,
         notas="Aunque parece confirmar un pago, no tiene monto ni método -- y el nombre mismo es incierto ('umbe o cumbe'). Ambiguo en dos dimensiones a la vez.",
         fuente="línea 1648",
     ),

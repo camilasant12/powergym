@@ -154,6 +154,41 @@ TOOLS = [
             "required": ["cliente_id", "monto", "reportado_por"],
         },
     },
+
+
+    # TOOLS de Cierre de flujo de conversación (no ejecutan nada, solo guían al LLM)
+    {
+        "name": "responder_consulta",
+        "description": (
+            "Úsala para dar la respuesta final a una CONSULTA de solo lectura, una "
+            "vez que ya tengas toda la información necesaria (normalmente después "
+            "de usar una o más tools de lectura). Nunca la uses para comandos ni "
+            "para casos ambiguos -- para eso existe pedir_aclaracion."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "respuesta": {"type": "string", "description": "Respuesta en español, lista para mostrar al usuario."}
+            },
+            "required": ["respuesta"],
+        },
+    },
+    {
+        "name": "pedir_aclaracion",
+        "description": (
+            "Úsala cuando el mensaje es ambiguo o falta información esencial para "
+            "ejecutar un comando o resolver una consulta -- incluso si ya "
+            "consultaste algo y sigues sin tener lo necesario. Nunca ejecutes una "
+            "tool de escritura si en vez de eso debes usar esta."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "pregunta": {"type": "string", "description": "La pregunta específica, en español, tono directo de WhatsApp."}
+            },
+            "required": ["pregunta"],
+        },
+    },
 ]
 
 
@@ -161,6 +196,8 @@ TOOLS_LECTURA = {"buscar_cliente", "get_membresia_estado", "get_customer_balance
                   "listar_clientes_con_deudas", "obtener_membresias_por_vencer", "get_cierre_diario"}
 
 TOOLS_ESCRITURA = {"crear_cliente", "registrar_pago", "registrar_pago_parcial", "registrar_deuda"}
+# TOOLS_CIERRE, junto a TOOLS_LECTURA y TOOLS_ESCRITURA
+TOOLS_CIERRE = {"responder_consulta", "pedir_aclaracion"}
 
 
 def ejecutar_tool(db: Session, nombre_tool: str, argumentos: dict, mensaje_original: str) -> dict:
