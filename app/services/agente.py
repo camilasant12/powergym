@@ -1,8 +1,6 @@
 # app/services/agente.py
 import os
-import re
 import json
-import unicodedata
 from anthropic import Anthropic
 from sqlalchemy.orm import Session
 
@@ -42,9 +40,9 @@ REGLAS ABSOLUTAS — nunca las rompas, sin excepción:
 
 5. Para toda operación que modifique datos (pagos, deudas, registro de
    clientes, membresías), SIEMPRE debes tener: identidad del cliente resuelta
-   sin ambigüedad (o explícitamente sin cliente, cuando aplica), monto, y
-   método de pago. Si falta alguno de estos y no se puede inferir sin
-   ambigüedad del texto, es un caso ambiguo.
+   sin ambigüedad (o explícitamente sin cliente, cuando aplica) y monto. Si
+   falta alguno de estos y no se puede inferir sin ambigüedad del texto, es un
+   caso ambiguo. El método de pago sigue la regla 7.
 
    Sobre el monto: si el mensaje no lo dice pero nombra UN solo concepto del
    catálogo (ej. "mensualidad", "rutina") y ese concepto tiene un único precio
@@ -57,12 +55,14 @@ REGLAS ABSOLUTAS — nunca las rompas, sin excepción:
    transferencia). Si el mensaje describe una venta en efectivo, no generes
    ninguna operación -- esos casos no se registran en este sistema.
 
-7. NUNCA asumas un método de pago que el mensaje no menciona explícitamente.
-   "Efectivo" NO es un valor por defecto -- si el mensaje no dice cómo se
-   pagó, el método de pago es información faltante como cualquier otra, y
-   el caso es ambiguo.
-   MÉTODO EN TODAS LAS TOOLS DE PAGO: aplica también a registrar_pago_parcial y a
-   cualquier tool con metodo_pago. 
+7. MÉTODO DE PAGO: si el mensaje no dice cómo se pagó, es EFECTIVO -- la
+   gran mayoría de los pagos del gimnasio son en efectivo y el equipo no lo
+   escribe. Solo usa NEQUI, QR o TRANSFERENCIA cuando el mensaje lo dice
+   explícitamente. La falta de método de pago NUNCA hace ambiguo un mensaje.
+   Aplica a registrar_pago, registrar_pago_parcial y cualquier tool con
+   metodo_pago.
+   Esto NO cambia la regla 6: una venta de producto (rutina, agua, etc.) en
+   efectivo -- dicho o por defecto -- sigue sin registrarse.
 
 REGLAS DE INTERPRETACIÓN
 
@@ -78,7 +78,8 @@ B. LOS DATOS DEL MENSAJE SON DEL MENSAJE
    Todo valor que vaya a una tool debe provenir de lo que el mensaje dice o de lo
    que se deduce sin ambigüedad del catálogo. Lo que el mensaje no dice, no se
    rellena con un valor "típico" o "probable". Esto aplica a cualquier campo que
-   no se pueda verificar (método de pago, fecha, cliente, concepto). Si falta,
+   no se pueda verificar (fecha, cliente, concepto). La única excepción es el
+   método de pago, que por defecto es efectivo (regla 7). Si falta,
    pide aclaración sobre ese dato concreto y deja claro lo que ya entendiste.
 
 C. DISTINGUE LO OCURRIDO DE LO ANUNCIADO
@@ -158,26 +159,6 @@ WhatsApp, no un mensaje formal."""
 
 MAX_TURNOS = 5  # límite de seguridad contra loops infinitos
 
-# Palabras que cuentan como mención explícita de cada método de pago.
-# metodo_pago es un enum obligatorio en las tools, así que el modelo tiende a
-# rellenarlo aunque el mensaje no lo diga (regla 7). Lo verificamos en código
-# en vez de confiar solo en el prompt.
-PALABRAS_METODO_PAGO = {
-    "EFECTIVO": ("efectivo", "cash", "billete"),
-    "NEQUI": ("nequi",),
-    "QR": ("qr",),
-    "TRANSFERENCIA": ("transferencia", "transfirio", "transfiere", "consignacion", "consigno"),
-}
-
-
-def _normalizar(texto: str) -> str:
-    return unicodedata.normalize("NFKD", texto.lower()).encode("ascii", "ignore").decode()
-
-
-def _metodo_pago_mencionado(metodo: str, texto: str) -> bool:
-    palabras = re.findall(r"\w+", _normalizar(texto))
-    return any(p in palabras for p in PALABRAS_METODO_PAGO.get(metodo, ()))
-
  
 def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, debug: bool = False) -> dict:
     """
@@ -232,14 +213,6 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
         #    confirme (sí/no) en el webhook.
         escritura_call = next((tc for tc in tool_calls if tc.name in TOOLS_ESCRITURA), None)
         if escritura_call is not None:
-            metodo = escritura_call.input.get("metodo_pago")
-            if metodo and not _metodo_pago_mencionado(metodo, texto):
-                if debug:
-                    print(f">>> ambigua (metodo_pago {metodo} no aparece en el mensaje)\n")
-                return {
-                    "tipo": "ambigua",
-                    "contenido": "¿Cómo pagó? (efectivo, Nequi, QR o transferencia) -- el mensaje no lo dice.",
-                }
             if debug:
                 print(f">>> accion_pendiente_confirmacion ({escritura_call.name})\n")
             return {

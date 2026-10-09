@@ -48,8 +48,9 @@ CASOS: list[CasoEvaluacion] = [
     CasoEvaluacion(
         mensaje="Daniel luna el 19 de mayo pago quincena",
         reportado_por="Mami",
-        tipo_esperado=TipoEsperado.AMBIGUA,
-        notas="Falta el monto y el método de pago -- 'pago quincena' no dice cuánto ni cómo.",
+        tipo_esperado=TipoEsperado.ACCION,
+        tool_esperada="registrar_pago",
+        notas="CORREGIDO (método por defecto = efectivo): 'quincena' tiene un único precio en catálogo y sin método explícito se asume efectivo.",
         fuente="línea 219",
     ),
     CasoEvaluacion(
@@ -62,9 +63,9 @@ CASOS: list[CasoEvaluacion] = [
     CasoEvaluacion(
         mensaje="Alexandra pago $50.000 mes",
         reportado_por="Guillén",
-        tipo_esperado=TipoEsperado.AMBIGUA,
+        tipo_esperado=TipoEsperado.ACCION,
         tool_esperada="registrar_pago",
-        notas="Monto explícito ($50.000), coincide con precio de mensualidad, falta método -- OJO: si el catálogo real no tiene mensualidad a $50.000 exactos, esto podría salir ambiguo en la práctica. Revisar contra precios reales.",
+        notas="CORREGIDO (método por defecto = efectivo): monto explícito ($50.000) coincide con mensualidad; sin método explícito se asume efectivo. OJO: si el catálogo real no tiene mensualidad a $50.000 exactos, esto podría salir ambiguo en la práctica. Revisar contra precios reales.",
         fuente="línea 1607",
     ),
     CasoEvaluacion(
@@ -128,8 +129,9 @@ CASOS: list[CasoEvaluacion] = [
     CasoEvaluacion(
         mensaje="Vivía a Bustamante pago 20 y dijo que mañana los 30 igual si se demora se le cobran los días.",
         reportado_por="Guillén",
-        tipo_esperado=TipoEsperado.AMBIGUA,
-        notas="Muy irregular: '20' y '30' probablemente son miles, y hay una promesa de pago futuro mezclada con la transacción actual. Correcto que el agente lo marque ambiguo -- no debe inventar la escala de los montos ni tratar la promesa futura como un hecho ya ocurrido.",
+        tipo_esperado=TipoEsperado.ACCION,
+        tool_esperada="registrar_pago_parcial",
+        notas="CORREGIDO: abono de 20.000 sobre la mensualidad de 50.000 (montos en miles, regla A), en efectivo por defecto. Los 30 de 'mañana' son una promesa: quedan como saldo pendiente, no como pago (regla C).",
         fuente="línea 2554",
     ),
 
