@@ -2,13 +2,14 @@
 from app.database import SessionLocal
 from app.services.agente import procesar_mensaje_con_agente
 from evals.casos_evaluacion import CASOS
+from evals.casos_generalizacion import CASOS_GENERALIZACION
 
 db = SessionLocal()
 
 aciertos = 0
 fallos = []
 
-for caso in CASOS:  
+for caso in CASOS + CASOS_GENERALIZACION:  
     resultado = procesar_mensaje_con_agente(db, caso.mensaje, reportado_por=caso.reportado_por)
     tipo_obtenido = resultado["tipo"]
 
@@ -30,7 +31,7 @@ for caso in CASOS:
             "detalle": resultado["contenido"],
         })
 
-total = len(CASOS)
+total = len(CASOS + CASOS_GENERALIZACION)
 print(f"\n=== RESULTADO: {aciertos}/{total} ({aciertos/total*100:.1f}%) ===\n")
 
 if fallos:
