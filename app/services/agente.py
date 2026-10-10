@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.services.agente_tools import (
     TOOLS, TOOLS_ESCRITURA, ejecutar_tool, formatear_confirmacion,
+    validar_montos_contra_catalogo,
 )
 from app.services.catalogo import obtener_catalogo_para_prompt
 from app.services.confirmaciones import guardar_accion_pendiente
@@ -110,6 +111,10 @@ Todo mensaje entra en una de tres categorías:
   "¿quién debe?"). Usa únicamente las tools de solo lectura y, cuando ya
   tengas los datos, entrega la respuesta con la tool responder_consulta.
   Nunca uses una tool de escritura para responder una consulta.
+  Para preguntas de si un cliente pagó, busca al cliente (si el nombre viene
+  con variantes, ej. "umbe o cumbe", prueba cada una) y revisa sus pagos con
+  get_pagos_cliente. Responde con lo que diga el registro: nunca afirmes que
+  alguien pagó si no hay un pago registrado; si no lo hay, dilo.
 
 - AMBIGUA: el mensaje no tiene información suficiente, o la tiene pero es
   contradictoria/incompleta según las reglas absolutas de arriba. En este
@@ -245,6 +250,15 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
         #    confirme (sí/no) en el webhook.
         escritura_call = next((tc for tc in tool_calls if tc.name in TOOLS_ESCRITURA), None)
         if escritura_call is not None:
+            motivo = validar_montos_contra_catalogo(db, escritura_call.name, escritura_call.input)
+            if motivo:
+                if debug:
+                    print(f">>> ambigua (monto no cuadra: {motivo})\n")
+                return {
+                    "tipo": "ambigua",
+                    "contenido": f"El monto no cuadra con el catálogo ({motivo}). ¿Qué pagó exactamente?",
+                    "uso": uso,
+                }
             if debug:
                 print(f">>> accion_pendiente_confirmacion ({escritura_call.name})\n")
             return {

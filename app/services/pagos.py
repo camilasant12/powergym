@@ -1,4 +1,5 @@
 # app/services/pagos.py
+from datetime import date, datetime, time
 from decimal import Decimal
 from sqlalchemy.orm import Session
 from app.models.models import Pago, PagoLinea, MetodoPago, EstadoPago, TipoPago
@@ -146,6 +147,39 @@ def registrar_pago_parcial(
     )
 
     return {"pago": pago, "deuda": deuda}
+
+def get_pagos_cliente(db: Session, cliente_id: int, fecha: date | None = None) -> list[dict]:
+    """Pagos registrados de un cliente, del más reciente al más antiguo.
+    Con fecha, solo los de ese día."""
+    query = db.query(Pago).filter(Pago.cliente_id == cliente_id)
+    if fecha is not None:
+        query = query.filter(
+            Pago.timestamp >= datetime.combine(fecha, time.min),
+            Pago.timestamp <= datetime.combine(fecha, time.max),
+        )
+    return [
+        {
+            "pago_id": p.id,
+            "fecha": p.timestamp.date().isoformat(),
+            "monto_total": str(p.monto_total),
+            "metodo_pago": p.metodo_pago.value,
+            "estado": p.estado.value,
+            "lineas": [
+                {
+                    "tipo": l.tipo.value,
+                    "monto": str(l.monto),
+                    "concepto": (
+                        l.tipo_membresia.nombre.value if l.tipo_membresia
+                        else l.producto_servicio.nombre if l.producto_servicio
+                        else None
+                    ),
+                }
+                for l in p.lineas
+            ],
+        }
+        for p in query.order_by(Pago.timestamp.desc()).all()
+    ]
+
 
 def get_pagos_pendientes_aclaracion(db: Session) -> list[Pago]:
     """Pagos que quedaron sin resolver -- monto no cuadró con las líneas declaradas."""

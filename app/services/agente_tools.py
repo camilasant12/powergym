@@ -1,11 +1,19 @@
 # app/services/agente_tools.py
 from datetime import date
+from decimal import Decimal
 from sqlalchemy.orm import Session
 from app.services.clientes import buscar_cliente, crear_cliente
 from app.services.membresias import get_membresia_estado, obtener_membresias_por_vencer
 from app.services.deudas import get_customer_balance, listar_clientes_con_deudas, registrar_deuda
 from app.services.reportes import get_cierre_diario
-from app.services.pagos import registrar_pago, registrar_pago_parcial  # ajusta si el nombre real difiere
+from app.services.pagos import registrar_pago, registrar_pago_parcial, get_pagos_cliente  # ajusta si el nombre real difiere
+from app.models.models import MetodoPago, ProductoServicio, TipoMembresia, TipoPago
+
+# La tool usa nombres descriptivos para el modelo; la BD usa TipoPago.
+TIPO_LINEA_A_TIPO_PAGO = {
+    "MEMBERSHIP_PAYMENT": TipoPago.GYM,
+    "PRODUCT_SALE": TipoPago.PRODUCTO,
+}
 
 TOOLS = [
     # ---------- LECTURA (consultas, sin riesgo) ----------
@@ -43,6 +51,22 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "cliente_id": {"type": "integer"}
+            },
+            "required": ["cliente_id"],
+        },
+    },
+    {
+        "name": "get_pagos_cliente",
+        "description": (
+            "Lista los pagos registrados de un cliente (fecha, monto, método y "
+            "concepto). Úsala para preguntas tipo '¿Juan pagó?' o '¿pagó el 2 "
+            "de junio?'. Si no devuelve pagos, no hay registro de pago."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "cliente_id": {"type": "integer"},
+                "fecha": {"type": "string", "description": "Fecha YYYY-MM-DD para ver solo los pagos de ese día. Si se omite, todos los pagos."},
             },
             "required": ["cliente_id"],
         },
@@ -193,7 +217,7 @@ TOOLS = [
 ]
 
 
-TOOLS_LECTURA = {"buscar_cliente", "get_membresia_estado", "get_customer_balance",
+TOOLS_LECTURA = {"buscar_cliente", "get_membresia_estado", "get_customer_balance", "get_pagos_cliente",
                   "listar_clientes_con_deudas", "obtener_membresias_por_vencer", "get_cierre_diario"}
 
 TOOLS_ESCRITURA = {"crear_cliente", "registrar_pago", "registrar_pago_parcial", "registrar_deuda"}
@@ -216,6 +240,13 @@ def ejecutar_tool(db: Session, nombre_tool: str, argumentos: dict, mensaje_origi
         saldo = get_customer_balance(db, cliente_id=argumentos["cliente_id"])
         return {"saldo": str(saldo)}
 
+    elif nombre_tool == "get_pagos_cliente":
+        fecha = argumentos.get("fecha")
+        return {"pagos": get_pagos_cliente(
+            db, cliente_id=argumentos["cliente_id"],
+            fecha=date.fromisoformat(fecha) if fecha else None,
+        )}
+
     elif nombre_tool == "listar_clientes_con_deudas":
         return {"deudores": listar_clientes_con_deudas(db)}
 
@@ -232,12 +263,22 @@ def ejecutar_tool(db: Session, nombre_tool: str, argumentos: dict, mensaje_origi
         return {"cliente_id": cliente.id, "nombre": cliente.nombre}
 
     elif nombre_tool == "registrar_pago":
+        # convertimos al formato del servicio: TipoPago en vez de los nombres
+        # de la tool, y Decimal en vez de los int/float que manda el modelo
+        lineas = [
+            {
+                **linea,
+                "tipo": TIPO_LINEA_A_TIPO_PAGO[linea["tipo"]],
+                "monto": Decimal(str(linea["monto"])),
+            }
+            for linea in argumentos["lineas"]
+        ]
         pago = registrar_pago(
             db,
             cliente_id=argumentos.get("cliente_id"),
-            monto_total=argumentos["monto_total"],
-            metodo_pago=argumentos["metodo_pago"],
-            lineas=argumentos["lineas"],
+            monto_total=Decimal(str(argumentos["monto_total"])),
+            metodo_pago=MetodoPago(argumentos["metodo_pago"]),
+            lineas=lineas,
             reportado_por=argumentos["reportado_por"],
             mensaje_original=mensaje_original,  # inyectado aquí, no por el LLM
         )
@@ -253,6 +294,46 @@ def ejecutar_tool(db: Session, nombre_tool: str, argumentos: dict, mensaje_origi
 
     raise ValueError(f"Tool desconocida: {nombre_tool}")
  
+def validar_montos_contra_catalogo(db: Session, nombre_tool: str, argumentos: dict) -> str | None:
+    """
+    Regla de negocio: un monto que no cuadra con el catálogo es ambiguo. El
+    prompt ya lo dice, pero el modelo a veces registra igual (ej. 45.000 como
+    mensualidad), así que lo verificamos en código antes de pedir confirmación.
+    Devuelve el motivo si los montos no cuadran, o None si están bien.
+    """
+    def a_decimal(valor):
+        # el modelo manda los montos como int o float (ej. 28000.0)
+        return Decimal(str(valor)) if valor is not None else None
+
+    precios_membresia = {t.id: t.precio_referencia for t in db.query(TipoMembresia).all()}
+    precios_producto = {p.id: p.precio_referencia for p in db.query(ProductoServicio).all()}
+
+    if nombre_tool == "registrar_pago":
+        for linea in argumentos.get("lineas", []):
+            monto = a_decimal(linea.get("monto"))
+            if linea.get("tipo") == "MEMBERSHIP_PAYMENT":
+                precio = precios_membresia.get(linea.get("tipo_membresia_id"))
+                # un pago completo de membresía es exactamente su precio; si es
+                # menos, es un abono y va por registrar_pago_parcial
+                if precio is None or monto != precio:
+                    return f"{monto} no coincide con el precio de ninguna membresía"
+            elif linea.get("tipo") == "PRODUCT_SALE":
+                precio = precios_producto.get(linea.get("producto_servicio_id"))
+                # varias unidades del mismo producto: múltiplo del precio
+                if precio is None or monto is None or monto <= 0 or monto % precio != 0:
+                    return f"{monto} no coincide con el precio del producto"
+
+    elif nombre_tool == "registrar_pago_parcial":
+        if argumentos.get("tipo_membresia_id"):
+            precio = precios_membresia.get(argumentos["tipo_membresia_id"])
+        else:
+            precio = precios_producto.get(argumentos.get("producto_servicio_id"))
+        if precio is None or a_decimal(argumentos.get("monto_esperado")) != precio:
+            return f"el monto esperado {argumentos.get('monto_esperado')} no es el precio del concepto"
+
+    return None
+
+
 def formatear_confirmacion(tool: str, argumentos: dict) -> str:
     if tool == "registrar_pago":
         lineas_texto = []
