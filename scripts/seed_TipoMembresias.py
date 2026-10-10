@@ -8,7 +8,7 @@ db = SessionLocal()
 tipos = [
     (TipoMembresiaEnum.MENSUALIDAD, 30, Decimal("50000")),
     (TipoMembresiaEnum.QUINCENA, 15, Decimal("28000")),
-    (TipoMembresiaEnum.SEMANA, 7, Decimal("15000")),
+    (TipoMembresiaEnum.SEMANA, 7, Decimal("18000")),
 ]
 
 for nombre, dias, precio in tipos:

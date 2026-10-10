@@ -50,10 +50,12 @@ REGLAS ABSOLUTAS — nunca las rompas, sin excepción:
    abonos: el monto esperado del concepto se toma del catálogo. Copiar un
    precio del catálogo no es calcular; sumar, restar o repartir montos sí lo es.
 
-6. Las ventas de producto (agua, gatorade, rutina, etc.) SOLO se registran
+6. Las ventas de producto (agua, gatorade, speed, etc.) SOLO se registran
    como transacción si el pago fue por método digital (Nequi, QR,
    transferencia). Si el mensaje describe una venta en efectivo, no generes
    ninguna operación -- esos casos no se registran en este sistema.
+   La RUTINA no es un producto, es un servicio: se registra siempre como
+   pago de rutina, sea en efectivo o digital.
 
 7. MÉTODO DE PAGO: si el mensaje no dice cómo se pagó, es EFECTIVO -- la
    gran mayoría de los pagos del gimnasio son en efectivo y el equipo no lo
@@ -61,8 +63,9 @@ REGLAS ABSOLUTAS — nunca las rompas, sin excepción:
    explícitamente. La falta de método de pago NUNCA hace ambiguo un mensaje.
    Aplica a registrar_pago, registrar_pago_parcial y cualquier tool con
    metodo_pago.
-   Esto NO cambia la regla 6: una venta de producto (rutina, agua, etc.) en
-   efectivo -- dicho o por defecto -- sigue sin registrarse.
+   Esto NO cambia la regla 6: una venta de producto (agua, gatorade, etc.) en
+   efectivo -- dicho o por defecto -- sigue sin registrarse. La rutina sí se
+   registra.
 
 REGLAS DE INTERPRETACIÓN
 
@@ -159,20 +162,45 @@ WhatsApp, no un mensaje formal."""
 
 MAX_TURNOS = 5  # límite de seguridad contra loops infinitos
 
+# Campos de response.usage que sumamos por mensaje para medir el gasto.
+CAMPOS_USO = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+
+
+def _armar_system(catalogo: dict) -> list:
+    """
+    El prompt de sistema, las tools y el catálogo son idénticos en todas las
+    llamadas, así que van cacheados (prompt caching). El caché es por prefijo
+    en orden tools -> system -> messages: el breakpoint en el último bloque
+    de system cachea tools + prompt + catálogo. Lo variable (quién reporta y
+    el mensaje) va después, en messages.
+    Ojo: Haiku 4.5 solo cachea prefijos de 4096+ tokens; hoy estamos en ~4.5k.
+    Si el prompt o las tools se achican por debajo de eso, el caché deja de
+    aplicarse sin error (cache_read_input_tokens queda en 0).
+    """
+    texto_catalogo = (
+        f"Catálogo de productos/servicios:\n{catalogo['productos_servicios']}\n\n"
+        f"Tipos de membresía:\n{catalogo['tipos_membresia']}"
+    )
+    return [
+        {"type": "text", "text": SYSTEM_PROMPT},
+        {"type": "text", "text": texto_catalogo, "cache_control": {"type": "ephemeral"}},
+    ]
+
  
 def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, debug: bool = False) -> dict:
     """
     Envía el mensaje al agente. Devuelve un diccionario con:
     - tipo: "accion_pendiente_confirmacion" | "consulta_resuelta" | "ambigua"
     - contenido: dict con la tool y sus argumentos (acción) o texto (consulta/ambigua)
+    - uso: tokens sumados de todas las llamadas al modelo de este mensaje
     """
-    catalogo = obtener_catalogo_para_prompt(db)
+    system = _armar_system(obtener_catalogo_para_prompt(db))
     contexto = (
-        f"Catálogo de productos/servicios:\n{catalogo['productos_servicios']}\n\n"
-        f"Tipos de membresía:\n{catalogo['tipos_membresia']}\n\n"
         f"Reportado por: {reportado_por}\n\n"
         f"Mensaje: \"{texto}\""
     )
+    uso = {campo: 0 for campo in CAMPOS_USO}
+    uso["llamadas"] = 0
 
     # historial de la conversación con el modelo; crece en cada turno con
     # lo que pidió (assistant) y los resultados que le devolvemos (user)
@@ -182,7 +210,7 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
         response = client.messages.create(
             model="claude-haiku-4-5-20251001",
             max_tokens=1024,
-            system=SYSTEM_PROMPT,
+            system=system,
             tools=TOOLS,
             # "any" obliga al modelo a llamar alguna tool en cada turno, así
             # nunca responde con texto suelto y siempre sabemos cómo clasificar
@@ -190,12 +218,16 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
             messages=mensajes,
         )
 
+        uso["llamadas"] += 1
+        for campo in CAMPOS_USO:
+            uso[campo] += getattr(response.usage, campo, 0) or 0
+
         # separamos lo que respondió el modelo: llamadas a tools y texto suelto
         tool_calls = [block for block in response.content if block.type == "tool_use"]
         texto_respuesta = [block.text for block in response.content if block.type == "text"]
 
         if debug:
-            print(f"\n--- Turno {turno + 1} ---")
+            print(f"\n--- Turno {turno + 1} --- uso: {response.usage}")
             if texto_respuesta:
                 print(f"TEXTO: {' '.join(texto_respuesta)}")
             for tc in tool_calls:
@@ -206,7 +238,7 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
             # un fallback defensivo, no el camino esperado
             if debug:
                 print(">>> ambigua (sin tool call, caso inesperado)\n")
-            return {"tipo": "ambigua", "contenido": " ".join(texto_respuesta) or "No pude interpretar el mensaje."}
+            return {"tipo": "ambigua", "contenido": " ".join(texto_respuesta) or "No pude interpretar el mensaje.", "uso": uso}
 
         # 1. ESCRITURA: si el modelo ya decidió registrar algo, nos detenemos ahí.
         #    No se ejecuta todavía -- queda pendiente hasta que el usuario
@@ -221,6 +253,7 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
                     "tool": escritura_call.name, "argumentos": escritura_call.input,
                     "mensaje_original": texto, "reportado_por": reportado_por,
                 },
+                "uso": uso,
             }
 
         # 2. CIERRE de consulta: el modelo ya tiene la respuesta final.
@@ -229,7 +262,7 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
         if respuesta_call is not None:
             if debug:
                 print(f">>> consulta_resuelta\n")
-            return {"tipo": "consulta_resuelta", "contenido": respuesta_call.input["respuesta"]}
+            return {"tipo": "consulta_resuelta", "contenido": respuesta_call.input["respuesta"], "uso": uso}
 
         # 3. CIERRE por ambigüedad: falta información, devolvemos la pregunta
         #    para que el webhook la guarde como aclaración pendiente.
@@ -237,7 +270,7 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
         if aclaracion_call is not None:
             if debug:
                 print(f">>> ambigua\n")
-            return {"tipo": "ambigua", "contenido": aclaracion_call.input["pregunta"]}
+            return {"tipo": "ambigua", "contenido": aclaracion_call.input["pregunta"], "uso": uso}
 
         # 4. ninguna tool de cierre -- son solo lecturas intermedias, seguimos el loop.
         #    Guardamos en el historial lo que pidió el modelo (assistant) y le
@@ -258,7 +291,7 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
 
     if debug:
         print(">>> ambigua (se agotaron los turnos)\n")
-    return {"tipo": "ambigua", "contenido": "No logré completar la interpretación de este mensaje."}
+    return {"tipo": "ambigua", "contenido": "No logré completar la interpretación de este mensaje.", "uso": uso}
 
 
 def procesar_respuesta_aclaracion(db: Session, aclaracion, respuesta_texto: str, reportado_por: str) -> dict:

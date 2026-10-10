@@ -4,8 +4,11 @@ from app.models.models import ProductoServicio, TipoMembresia
 
 
 def obtener_catalogo_para_prompt(db: Session) -> dict:
-    productos = db.query(ProductoServicio).filter_by(activo=True).all()
-    tipos_membresia = db.query(TipoMembresia).filter_by(activo=True).all()
+    # order_by fijo: el catálogo va en el prefijo cacheado del prompt, y sin
+    # orden Postgres puede devolver las filas en otro orden tras un UPDATE,
+    # lo que cambia el texto e invalida el caché.
+    productos = db.query(ProductoServicio).filter_by(activo=True).order_by(ProductoServicio.id).all()
+    tipos_membresia = db.query(TipoMembresia).filter_by(activo=True).order_by(TipoMembresia.id).all()
 
     productos_texto = "\n".join(
         f"- {p.nombre} (id={p.id}, tipo={p.tipo.value}): ${p.precio_referencia}"

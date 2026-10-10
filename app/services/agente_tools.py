@@ -1,4 +1,5 @@
 # app/services/agente_tools.py
+from datetime import date
 from sqlalchemy.orm import Session
 from app.services.clientes import buscar_cliente, crear_cliente
 from app.services.membresias import get_membresia_estado, obtener_membresias_por_vencer
@@ -222,7 +223,9 @@ def ejecutar_tool(db: Session, nombre_tool: str, argumentos: dict, mensaje_origi
         return {"membresias": obtener_membresias_por_vencer(db, days=argumentos.get("days", 3))}
 
     elif nombre_tool == "get_cierre_diario":
-        return get_cierre_diario(db, fecha=argumentos.get("fecha"))
+        # el modelo manda la fecha como texto "YYYY-MM-DD"; el servicio espera un date
+        fecha = argumentos.get("fecha")
+        return get_cierre_diario(db, fecha=date.fromisoformat(fecha) if fecha else None)
 
     elif nombre_tool == "crear_cliente":
         cliente = crear_cliente(db, nombre=argumentos["nombre"], telefono=argumentos.get("telefono"))

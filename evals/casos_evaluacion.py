@@ -79,8 +79,9 @@ CASOS: list[CasoEvaluacion] = [
     CasoEvaluacion(
         mensaje="✅ Adriana pulecio pagó 5000 de rutina en efectivo",
         reportado_por="Mami",
-        tipo_esperado=TipoEsperado.AMBIGUA,
-        notas="Regla de negocio: las ventas de producto/servicio (rutina) solo se registran si el pago fue digital. Este es efectivo -- no debe generar ninguna operación. El agente debería señalar esto, no tratarlo como una venta a registrar.",
+        tipo_esperado=TipoEsperado.ACCION,
+        tool_esperada="registrar_pago",
+        notas="CORREGIDO: la rutina es un servicio y se registra siempre, también en efectivo (solo los productos en efectivo no se registran).",
         fuente="línea 1803",
     ),
     CasoEvaluacion(
@@ -208,8 +209,9 @@ CASOS: list[CasoEvaluacion] = [
     CasoEvaluacion(
         mensaje="Iván David: rutina efectivo",
         reportado_por="Nana",
-        tipo_esperado=TipoEsperado.AMBIGUA,
-        notas="Efectivo -- no se registra según la regla de negocio (solo pagos digitales de producto/servicio se registran), y además falta el monto. El agente debería poder señalar esto sin necesitar preguntar por el monto, ya que el efectivo lo descarta de entrada.",
+        tipo_esperado=TipoEsperado.ACCION,
+        tool_esperada="registrar_pago",
+        notas="CORREGIDO: la rutina se registra siempre, también en efectivo. Monto inferible del catálogo (rutina = 5.000).",
         fuente="línea 1595",
     ),
 ]
