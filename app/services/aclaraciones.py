@@ -49,3 +49,9 @@ def formatear_resumen_diario(aclaraciones: list) -> str:
         return "No hay pendientes de aclaración hoy 🎉"
     lineas = [f"- \"{a.mensaje_original}\" → {a.pregunta_generada}" for a in aclaraciones]
     return "Pendientes por aclarar:\n" + "\n".join(lineas)
+
+def unir_preguntas(dudas: list[dict]) -> str:
+    """Junta varias dudas de un mismo mensaje en una sola pregunta."""
+    if len(dudas) == 1:
+        return dudas[0]["pregunta"]
+    return "Necesito aclarar:\n" + "\n".join(f"{i}) {d['pregunta']}" for i, d in enumerate(dudas, 1))

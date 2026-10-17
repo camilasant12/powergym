@@ -51,7 +51,28 @@ CASOS_GENERALIZACION: list[CasoEvaluacion] = [
         tool_esperada="registrar_pago",
         notas="28 en contexto de pago = 28.000 = quincena. Prueba la regla de escala sin que el mensaje diga 'mil'.",
     ),
+    CasoEvaluacion(
+        mensaje="Natalia Silva pagó 18 por nequi", 
+        reportado_por="Nana",
+        tipo_esperado=TipoEsperado.ACCION, 
+        tool_esperada="registrar_pago",
+        notas="18 = semana (único precio de 18.000).",
+    ),
 
+    CasoEvaluacion(
+        mensaje="Mario Gómez pagó 50", 
+        reportado_por="Guillén",
+        tipo_esperado=TipoEsperado.ACCION, 
+        tool_esperada="registrar_pago",
+        notas="50 = mensualidad (único precio de 50.000), efectivo por defecto.",
+    ),
+
+    CasoEvaluacion(
+        mensaje="David Toledo pagó 5", 
+        reportado_por="Mami",
+        tipo_esperado=TipoEsperado.AMBIGUA,
+        notas="5 = rutina (único precio de 5.000), se registra siempre.",
+    ),
     # ---------- Monto en 'mil' explícito, sin método ----------
     CasoEvaluacion(
         mensaje="Laura Juliana Trujillo pagó 50 mil mensualidad",

@@ -35,6 +35,7 @@ def crear_cliente(
     nombre: str,
     telefono: str | None = None,
     forzar_creacion: bool = False,
+    commit: bool = True,
 ) -> Cliente:
     """
     Crea un cliente nuevo.
@@ -52,9 +53,13 @@ def crear_cliente(
 
     cliente = Cliente(nombre=nombre, telefono=telefono)
     db.add(cliente)
-    db.commit()
-    db.refresh(cliente)
+    if commit:
+        db.commit()
+        db.refresh(cliente)
+    else:
+        db.flush()          # obtiene el id, pero no confirma: lo cierra quien llama
     return cliente
+    
 
 def listar_clientes_con_estado(db: Session) -> list[dict]:
     """Todos los clientes con su estado de membresía actual, para la vista de tabla del dashboard."""
@@ -69,3 +74,19 @@ def listar_clientes_con_estado(db: Session) -> list[dict]:
             "estado_membresia": estado,
         })
     return resultado 
+
+
+## Se utilza para que si se pasa un cliente que no existe, lo cree. Si se pasa un id, lo respeta. Si se pasa un nombre, 
+#busca y si no existe lo crea. Devuelve el id del cliente final para que siga con el proceso de registrar pago.
+
+def asegurar_cliente(db: Session, cliente_id: int | None, cliente_nombre: str | None) -> int | None:
+    """El id manda. Solo si no hay id pero sí nombre: busca y, si no existe, crea (sin commit)."""
+    if cliente_id is not None or not cliente_nombre:
+        return cliente_id
+    encontrados = buscar_cliente(db, cliente_nombre)
+    if len(encontrados) == 1:
+        return encontrados[0].id      # p. ej. un ítem anterior del mismo lote ya lo creó
+    if len(encontrados) > 1:
+        raise ValueError(f"Hay varios clientes parecidos a '{cliente_nombre}': "
+                         f"{[c.nombre for c in encontrados]}. Indica el id.")
+    return crear_cliente(db, cliente_nombre, commit=False).id

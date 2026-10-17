@@ -3,6 +3,7 @@ from datetime import date, datetime, time
 from decimal import Decimal
 from sqlalchemy.orm import Session
 from app.models.models import Pago, PagoLinea, MetodoPago, EstadoPago, TipoPago
+from app.services.clientes import asegurar_cliente
 from app.services.eventos import registrar_evento
 from app.services.membresias import activar_membresia
 from app.services.deudas import registrar_deuda
@@ -18,7 +19,11 @@ def registrar_pago(
     reportado_por: str,
     mensaje_original: str,
     comprobante_url: str | None = None,
+    cliente_nombre: str | None = None, 
+    commit: bool = True
 ) -> Pago:
+
+    cliente_id = asegurar_cliente(db, cliente_id, cliente_nombre)
     # Regla dura: la suma de las líneas debe cuadrar con el monto total.
     # Si no cuadra, esto NO se resuelve solo -- se marca pendiente.
     suma_lineas = sum(l["monto"] for l in lineas)
@@ -75,8 +80,11 @@ def registrar_pago(
         ref_pago_id=pago.id,
     )
 
-    db.commit()
-    db.refresh(pago)
+    if commit:
+        db.commit()
+        db.refresh(pago)
+    else:
+        db.flush()
     return pago
 
 def registrar_venta_producto(
@@ -104,20 +112,20 @@ def registrar_venta_producto(
 
 #register_partial_payment
 def registrar_pago_parcial(
-    db: Session,
-    cliente_id: int,
-    monto_pagado: Decimal,
+    db: Session, 
+    cliente_id: int | None, 
+    monto_pagado: Decimal, 
     monto_esperado: Decimal,
-    metodo_pago: MetodoPago,
-    reportado_por: str,
+    metodo_pago: MetodoPago, 
+    reportado_por: str, 
     mensaje_original: str,
-    tipo_membresia_id: int | None = None,
+    tipo_membresia_id: int | None = None, 
     producto_servicio_id: int | None = None,
+    cliente_nombre: str | None = None,
 ) -> dict:
     if monto_pagado >= monto_esperado:
-        raise ValueError(
-            "monto_pagado debe ser menor que monto_esperado; usa register_payment para pagos completos"
-        )
+        raise ValueError("monto_pagado debe ser menor que monto_esperado; usa register_payment para pagos completos")
+    
 
     if tipo_membresia_id:
         lineas = [{
@@ -134,18 +142,34 @@ def registrar_pago_parcial(
     else:
         raise ValueError("Debe especificar tipo_membresia_id o producto_servicio_id")
 
+    cliente_id = asegurar_cliente(db, cliente_id, cliente_nombre)     # ← aquí
+    if cliente_id is None:
+        raise ValueError("Un pago parcial necesita un cliente")
+
     pago = registrar_pago(
-        db, cliente_id=cliente_id, monto_total=monto_pagado, metodo_pago=metodo_pago,
-        lineas=lineas, reportado_por=reportado_por, mensaje_original=mensaje_original,
+        db, cliente_id=cliente_id, 
+        monto_total=monto_pagado, 
+        metodo_pago=metodo_pago,
+        lineas=lineas, 
+        reportado_por=reportado_por, 
+        mensaje_original=mensaje_original,
+        commit=False
     )
 
     saldo_pendiente = monto_esperado - monto_pagado
     deuda = registrar_deuda(
-        db, cliente_id=cliente_id, monto=saldo_pendiente,
-        concepto="Saldo pendiente de pago parcial",
-        reportado_por=reportado_por, mensaje_original=mensaje_original,
+        db, 
+        cliente_id=cliente_id, 
+        monto=saldo_pendiente,
+        concepto="Saldo pendiente de pago parcial", 
+        reportado_por=reportado_por,
+        mensaje_original=mensaje_original, 
+        commit=False
     )
 
+    db.commit()                      # un solo commit: pago + membresía + deuda, o nada
+    db.refresh(pago)
+    db.refresh(deuda)
     return {"pago": pago, "deuda": deuda}
 
 def get_pagos_cliente(db: Session, cliente_id: int, fecha: date | None = None) -> list[dict]:

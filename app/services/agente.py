@@ -5,12 +5,12 @@ from anthropic import Anthropic
 from sqlalchemy.orm import Session
 
 from app.services.agente_tools import (
-    TOOLS, TOOLS_ESCRITURA, ejecutar_tool, formatear_confirmacion,
+    TOOLS, TOOLS_ESCRITURA, ejecutar_tool, formatear_confirmacion, formatear_confirmacion_lote,
     validar_montos_contra_catalogo,
 )
+from app.services.aclaraciones import guardar_aclaracion, unir_preguntas    
 from app.services.catalogo import obtener_catalogo_para_prompt
 from app.services.confirmaciones import guardar_accion_pendiente
-from app.services.aclaraciones import guardar_aclaracion
 
 client = Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
 
@@ -68,6 +68,12 @@ REGLAS ABSOLUTAS — nunca las rompas, sin excepción:
    efectivo -- dicho o por defecto -- sigue sin registrarse. La rutina sí se
    registra.
 
+8. Para registrar un pago, abono o deuda, busca primero a la persona con buscar_cliente.
+    Si hay un solo resultado, usa su cliente_id. Si no hay ninguno, deja cliente_id vacío y
+    manda cliente_nombre (el sistema la crea al confirmar; tú nunca creas clientes). Si hay
+    varios, pide aclaración. Un mensaje que solo menciona a una persona, sin pago, abono ni
+    deuda, no es una operación: pide aclaración.
+
 REGLAS DE INTERPRETACIÓN
 
 A. CONTEXTO COLOMBIANO DE MONTOS
@@ -98,6 +104,25 @@ D. CUANDO UN MONTO NO CUADRA CON UN PRECIO
    un pago parcial (el mensaje sugiere que falta el resto) o si hay otro
    concepto involucrado. Si no puedes decidir con lo que dice el mensaje, pide
    aclaración en lugar de elegir una interpretación.
+
+E. EL MONTO IDENTIFICA EL CONCEPTO
+   Cuando el mensaje da un monto pero no nombra el concepto, compáralo con los
+   precios del catálogo (tras aplicar la escala de la regla A). Si coincide
+   exactamente con el precio de UN solo concepto, ese es el concepto: no pidas
+   aclaración. Si coincide con varios o con ninguno, es ambiguo.
+   El estado de membresía del cliente (vencida o sin membresía) no es motivo de
+   duda: quien está vencido y paga está renovando.
+
+MENSAJES CON VARIAS OPERACIONES
+
+Un mismo mensaje puede traer varias operaciones (por ejemplo, un reporte de
+turno con varios clientes). Trata cada operación por separado:
+- Por cada operación clara e independiente, invoca su tool de escritura. Puedes
+  invocar varias tools de escritura en el mismo turno.
+- Por cada parte dudosa, invoca pedir_aclaracion e indica en texto_afectado el
+  fragmento exacto del mensaje al que se refiere la duda.
+- Una duda en una operación NO impide registrar las demás.
+- Todas las reglas anteriores aplican a cada operación por separado.
 
 CLASIFICACIÓN DE MENSAJES
 
@@ -214,7 +239,7 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
     for turno in range(MAX_TURNOS):
         response = client.messages.create(
             model="claude-haiku-4-5-20251001",
-            max_tokens=1024,
+            max_tokens=4096,
             system=system,
             tools=TOOLS,
             # "any" obliga al modelo a llamar alguna tool en cada turno, así
@@ -245,46 +270,55 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
                 print(">>> ambigua (sin tool call, caso inesperado)\n")
             return {"tipo": "ambigua", "contenido": " ".join(texto_respuesta) or "No pude interpretar el mensaje.", "uso": uso}
 
-        # 1. ESCRITURA: si el modelo ya decidió registrar algo, nos detenemos ahí.
-        #    No se ejecuta todavía -- queda pendiente hasta que el usuario
-        #    confirme (sí/no) en el webhook.
-        escritura_call = next((tc for tc in tool_calls if tc.name in TOOLS_ESCRITURA), None)
-        if escritura_call is not None:
-            motivo = validar_montos_contra_catalogo(db, escritura_call.name, escritura_call.input)
-            if motivo:
-                if debug:
-                    print(f">>> ambigua (monto no cuadra: {motivo})\n")
-                return {
-                    "tipo": "ambigua",
-                    "contenido": f"El monto no cuadra con el catálogo ({motivo}). ¿Qué pagó exactamente?",
-                    "uso": uso,
-                }
-            if debug:
-                print(f">>> accion_pendiente_confirmacion ({escritura_call.name})\n")
-            return {
-                "tipo": "accion_pendiente_confirmacion",
-                "contenido": {
-                    "tool": escritura_call.name, "argumentos": escritura_call.input,
-                    "mensaje_original": texto, "reportado_por": reportado_por,
-                },
-                "uso": uso,
-            }
+        # 0. Si se cortó por límite de tokens, un tool_use puede venir incompleto:
+        #    no ejecutamos nada a medias.
+        if response.stop_reason == "max_tokens":
+            return {"tipo": "ambigua", "uso": uso,
+                    "contenido": "El mensaje trae demasiadas operaciones para procesarlas juntas. ¿Puedes enviarlo en partes?"}
 
-        # 2. CIERRE de consulta: el modelo ya tiene la respuesta final.
-        #    No hay nada que ejecutar, solo tomamos el texto que escribió.
+        dudas_modelo = [
+            {"pregunta": tc.input["pregunta"], "texto_afectado": tc.input.get("texto_afectado")}
+            for tc in tool_calls if tc.name == "pedir_aclaracion"
+        ]
+
+        # 1. ESCRITURAS: el modelo puede mandar varias en un turno (reporte de turno).
+        #    Las recogemos todas; las que no cuadran con el catálogo pasan a "dudas"
+        #    sin tumbar a las demás.
+        escrituras = [tc for tc in tool_calls if tc.name in TOOLS_ESCRITURA]
+        if escrituras:
+            acciones, dudas = [], list(dudas_modelo)
+            for tc in escrituras:
+                motivo = validar_montos_contra_catalogo(db, tc.name, tc.input)
+                if motivo:
+                    dudas.append({
+                        "pregunta": f"El monto no cuadra con el catálogo ({motivo}). ¿Qué pagó exactamente?",
+                        "texto_afectado": None,
+                    })
+                else:
+                    acciones.append({"tool": tc.name, "argumentos": tc.input})
+
+            if not acciones:
+                return {"tipo": "ambigua", "contenido": unir_preguntas(dudas), "uso": uso}
+
+            if len(acciones) == 1 and not dudas:   # el caso de siempre: una sola operación
+                return {"tipo": "accion_pendiente_confirmacion", "uso": uso, "contenido": {
+                    "tool": acciones[0]["tool"], "argumentos": acciones[0]["argumentos"],
+                    "mensaje_original": texto, "reportado_por": reportado_por,
+                }}
+
+            return {"tipo": "lote_pendiente_confirmacion", "uso": uso, "contenido": {
+                "acciones": acciones, "dudas": dudas,
+                "mensaje_original": texto, "reportado_por": reportado_por,
+            }}
+
+        # 2. CIERRE de consulta (igual que antes)
         respuesta_call = next((tc for tc in tool_calls if tc.name == "responder_consulta"), None)
         if respuesta_call is not None:
-            if debug:
-                print(f">>> consulta_resuelta\n")
             return {"tipo": "consulta_resuelta", "contenido": respuesta_call.input["respuesta"], "uso": uso}
 
-        # 3. CIERRE por ambigüedad: falta información, devolvemos la pregunta
-        #    para que el webhook la guarde como aclaración pendiente.
-        aclaracion_call = next((tc for tc in tool_calls if tc.name == "pedir_aclaracion"), None)
-        if aclaracion_call is not None:
-            if debug:
-                print(f">>> ambigua\n")
-            return {"tipo": "ambigua", "contenido": aclaracion_call.input["pregunta"], "uso": uso}
+        # 3. CIERRE por ambigüedad: una o varias dudas juntas en una sola pregunta
+        if dudas_modelo:
+            return {"tipo": "ambigua", "contenido": unir_preguntas(dudas_modelo), "uso": uso}
 
         # 4. ninguna tool de cierre -- son solo lecturas intermedias, seguimos el loop.
         #    Guardamos en el historial lo que pidió el modelo (assistant) y le
@@ -338,11 +372,21 @@ def manejar_resultado_agente(db: Session, resultado_agente: dict, telefono: str,
             db, telefono=telefono, tool=datos["tool"], argumentos=datos["argumentos"],
             mensaje_original=datos["mensaje_original"], reportado_por=datos["reportado_por"],
         )
-        mensaje_confirmacion = formatear_confirmacion(datos["tool"], datos["argumentos"])
+        mensaje_confirmacion = formatear_confirmacion(datos["tool"], datos["argumentos"], db=db)
         return {"status": "esperando_confirmacion", "mensaje_bot": mensaje_confirmacion}
 
     elif resultado_agente["tipo"] == "consulta_resuelta":
         return {"status": "consulta_resuelta", "resultado": resultado_agente["contenido"]}
+
+    elif resultado_agente["tipo"] == "lote_pendiente_confirmacion":
+        datos = resultado_agente["contenido"]
+        guardar_accion_pendiente(
+            db, telefono=telefono, tool="lote",
+            argumentos={"acciones": datos["acciones"], "dudas": datos["dudas"]},
+            mensaje_original=datos["mensaje_original"], reportado_por=datos["reportado_por"],
+        )
+        return {"status": "esperando_confirmacion",
+                "mensaje_bot": formatear_confirmacion_lote(db, datos["acciones"], datos["dudas"])}
 
     else:  # ambigua -- incluye el caso de una aclaración que sigue sin resolverse
         guardar_aclaracion(

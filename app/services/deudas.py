@@ -5,16 +5,23 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.models.models import Cliente
 from app.services.eventos import registrar_evento
+from app.services.clientes import asegurar_cliente
 
 
 def registrar_deuda(
     db: Session,
-    cliente_id: int,
+    cliente_id: int | None,
     monto: Decimal,
     reportado_por: str,
     mensaje_original: str,
     concepto: str | None = None,
+    cliente_nombre: str | None = None, 
+    commit: bool = True
 ) -> Deuda:
+    cliente_id = asegurar_cliente(db, cliente_id, cliente_nombre)
+    if cliente_id is None:
+        raise ValueError("Una deuda necesita un cliente")
+    
     deuda = Deuda(
         cliente_id=cliente_id,
         monto=monto,
@@ -33,10 +40,14 @@ def registrar_deuda(
         mensaje_original=mensaje_original,
         estado="CONFIRMADO",
     )
-
-    db.commit()
-    db.refresh(deuda)
+    if commit:
+        db.commit()
+        db.refresh(deuda)
+    else:
+        db.flush()          # obtiene el id, pero no confirma: lo cierra quien llama
     return deuda
+    
+    
 
 def get_customer_balance(db: Session, cliente_id: int) -> Decimal:
     deudas_pendientes = (
