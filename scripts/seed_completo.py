@@ -80,6 +80,9 @@ CLIENTES = [
     "Laura Juliana Trujillo",
     "Edwin Arias Marín",
     "David Toledo",
+    # clientes de prueba que usa evals/casos_clientes_lotes.py
+    "Camilo Prueba Nuevo",
+    "Laura Prueba Nueva",
 ]
 
 for nombre in CLIENTES:

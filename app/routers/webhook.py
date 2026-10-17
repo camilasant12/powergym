@@ -11,6 +11,7 @@ from app.services.mensajes import guardar_mensaje_raw
 from app.services.confirmaciones import hay_accion_pendiente, procesar_respuesta_confirmacion
 from app.services.agente import manejar_resultado_agente, procesar_mensaje_con_agente, procesar_respuesta_aclaracion
 from app.services.aclaraciones import hay_aclaracion_pendiente, resolver_aclaracion
+from app.services.whatsapp import nombre_del_equipo
 
 router = APIRouter(
     prefix="/webhook",
@@ -82,16 +83,19 @@ async def recibir_mensaje(
         print(telefono, tipo, contenido)
 
         if tipo == "text":
+            # en pagos, deudas y eventos queda el nombre (Guillén, Betty, Nana), no el número
+            reportado_por = nombre_del_equipo(telefono)
+
             # 1. ¿Hay una aclaración esperando respuesta? -- máxima prioridad,
             #    porque el mensaje que llega probablemente responde a eso.
             aclaracion_pendiente = hay_aclaracion_pendiente(db, telefono)
             if aclaracion_pendiente is not None:
                 resolver_aclaracion(db, aclaracion_pendiente.id, respuesta=contenido)
                 resultado_agente = procesar_respuesta_aclaracion(
-                    db, aclaracion_pendiente, contenido, reportado_por=telefono
+                    db, aclaracion_pendiente, contenido, reportado_por=reportado_por
                 )
                 resultado_final = manejar_resultado_agente(
-                    db, resultado_agente, telefono=telefono, contenido=contenido, reportado_por=telefono
+                    db, resultado_agente, telefono=telefono, contenido=contenido, reportado_por=reportado_por
                 )
                 print(f"ACLARACIÓN PROCESADA: {resultado_final}")
                 return resultado_final
@@ -116,9 +120,9 @@ async def recibir_mensaje(
                 return {"status": "comando_resuelto", "comando": comando.value}
 
             # 4. Mensaje nuevo normal -- pasa al agente
-            resultado_agente = procesar_mensaje_con_agente(db, contenido, reportado_por=telefono)
+            resultado_agente = procesar_mensaje_con_agente(db, contenido, reportado_por=reportado_por)
             resultado_final = manejar_resultado_agente(
-                db, resultado_agente, telefono=telefono, contenido=contenido, reportado_por=telefono
+                db, resultado_agente, telefono=telefono, contenido=contenido, reportado_por=reportado_por
             )
             print(f"MENSAJE PROCESADO: {resultado_final}")
             return resultado_final

@@ -58,3 +58,25 @@ def test_registrar_pago_parcial_con_argumentos_del_agente(db):
 
     pago = db.get(Pago, resultado["pago_id"])
     assert pago.lineas[0].tipo == TipoPago.GYM
+
+
+def test_nada_a_medias_si_falla_no_queda_el_cliente_nuevo(db):
+    """Prueba 1: el cliente nuevo se crea en la misma transacción que el pago.
+    Si el pago falla (tipo_membresia_id inexistente), no queda el cliente."""
+    _catalogo(db)
+
+    try:
+        ejecutar_tool(db, "registrar_pago", {
+            "cliente_id": None,
+            "cliente_nombre": "Zeta Prueba Fallida",
+            "monto_total": 50000,
+            "metodo_pago": "EFECTIVO",
+            "lineas": [{"tipo": "MEMBERSHIP_PAYMENT", "monto": 50000, "tipo_membresia_id": 999999}],
+            "reportado_por": "Betty",
+        }, mensaje_original="Zeta Prueba Fallida pagó mensualidad")
+    except Exception:
+        db.rollback()
+    else:
+        raise AssertionError("registrar_pago no falló con un tipo_membresia_id inexistente")
+
+    assert db.query(Cliente).filter(Cliente.nombre.like("Zeta%")).count() == 0

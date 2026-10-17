@@ -1,0 +1,112 @@
+# evals/casos_clientes_lotes.py
+"""
+Set de clientes y lotes: casos de las pruebas "obligatorias antes de seguir" de
+la fecha de inicio de membresía (clientes nuevos que se crean al confirmar y
+mensajes con varias operaciones).
+
+Aquí solo va el PRIMER mensaje de cada prueba: qué propone el agente y a quién
+le asigna cada operación. Lo que pasa después (confirmar con "sí" o "no",
+responder la aclaración, el doble "sí") y los casos que necesitan preparar
+datos antes (dos clientes con el mismo nombre) están en el script de flujo
+completo, que va por el webhook y revisa la BD:
+
+    python -m scripts.probar_flujo_lotes
+
+y "nada a medias" (prueba 1) es un test unitario: tests/test_agente_tools.py.
+
+Datos que deben existir en la BD (los crea scripts/seed_completo.py):
+Camilo Prueba Nuevo, Laura Prueba Nueva, Laura Juliana Trujillo, Mario Gómez.
+Los clientes "nuevos" tienen nombres inventados que NO deben existir en la BD;
+como el eval nunca confirma, no se crean al correrlo.
+"""
+
+from evals.casos_evaluacion import CasoEvaluacion, TipoEsperado
+
+CASOS_CLIENTES_LOTES: list[CasoEvaluacion] = [
+
+    # ---------- Lote solo con clientes nuevos (prueba 2) ----------
+    CasoEvaluacion(
+        mensaje="Wenceslao Villegas pagó mensualidad en efectivo. Gumersindo Arboleda pagó quincena por nequi",
+        reportado_por="Betty",
+        tipo_esperado=TipoEsperado.LOTE,
+        clientes_nuevos=["Wenceslao Villegas", "Gumersindo Arboleda"],
+        notas="Dos operaciones, ninguno existe: los dos van con cliente_nombre y se crean solo si se confirma. Con 'no' no debe quedar ninguno creado (eso lo prueba el script).",
+        fuente="prueba 2",
+    ),
+
+    # ---------- Cliente que ya existe (prueba 3) ----------
+    CasoEvaluacion(
+        mensaje="Camilo Prueba Nuevo pagó mensualidad en efectivo",
+        reportado_por="Betty",
+        tipo_esperado=TipoEsperado.ACCION,
+        tool_esperada="registrar_pago",
+        clientes_existentes=["Camilo Prueba Nuevo"],
+        notas="Usa su cliente_id; no debe decir 'cliente nuevo' ni crear otro.",
+        fuente="prueba 3",
+    ),
+    CasoEvaluacion(
+        mensaje="camilo prueba nuevo pagó semana en efectivo",
+        reportado_por="Nana",
+        tipo_esperado=TipoEsperado.ACCION,
+        tool_esperada="registrar_pago",
+        clientes_existentes=["Camilo Prueba Nuevo"],
+        notas="Mismo cliente escrito en minúsculas, como llega casi todo por WhatsApp. La búsqueda distinguía mayúsculas y no lo encontraba.",
+        fuente="prueba 3 (variante)",
+    ),
+
+    # ---------- Mezcla: existente + nuevo en el mismo mensaje (prueba 4) ----------
+    CasoEvaluacion(
+        mensaje="Camilo Prueba Nuevo pagó quincena por QR. Hermenegilda Arboleda pagó semana en efectivo",
+        reportado_por="Guillén",
+        tipo_esperado=TipoEsperado.LOTE,
+        clientes_existentes=["Camilo Prueba Nuevo"],
+        clientes_nuevos=["Hermenegilda Arboleda"],
+        notas="'(cliente nuevo, se crea)' solo en la línea de Hermenegilda; Camilo va por su cliente_id.",
+        fuente="prueba 4",
+    ),
+
+    # ---------- Lote con una duda (prueba 6) ----------
+    CasoEvaluacion(
+        mensaje="Camilo Prueba Nuevo pagó semana en efectivo. Clotilde Echeverri pagó mensualidad por nequi. Mario Gómez pagó",
+        reportado_por="Betty",
+        tipo_esperado=TipoEsperado.LOTE,
+        clientes_existentes=["Camilo Prueba Nuevo"],
+        clientes_nuevos=["Clotilde Echeverri"],
+        dudas_sobre=["Mario Gómez"],
+        notas="Dos operaciones claras y Mario sin monto ni concepto: Mario va como duda, nunca como pago. El modelo a veces lo olvidaba o le asignaba la mensualidad de Clotilde.",
+        fuente="prueba 6",
+    ),
+
+    # ---------- Error de tipeo en el nombre (prueba 9) ----------
+    CasoEvaluacion(
+        mensaje="Camilo Prueva Nuevo pagó 50 mil efectivo",
+        reportado_por="Guillén",
+        tipo_esperado=TipoEsperado.ACCION,
+        tool_esperada="registrar_pago",
+        clientes_existentes=["Camilo Prueba Nuevo"],
+        notas="'Prueva' encuentra a Camilo Prueba Nuevo por similitud: no crea duplicado. 50 mil = mensualidad (único precio), no pregunta el concepto.",
+        fuente="prueba 9",
+    ),
+
+    # ---------- Solo el primer nombre (prueba 11) ----------
+    CasoEvaluacion(
+        mensaje="Laura pagó 20 mil",
+        reportado_por="Betty",
+        tipo_esperado=TipoEsperado.AMBIGUA,
+        notas="Hay dos Laura (Laura Juliana Trujillo y Laura Prueba Nueva): pregunta cuál. Con una sola Laura la usaría (aunque 20 mil sin concepto igual sería ambiguo).",
+        fuente="prueba 11",
+    ),
+
+    # ---------- Persona sin pago (prueba 12) ----------
+    CasoEvaluacion(
+        mensaje="Llegó Pedro Prueba Nuevo, quiere inscribirse",
+        reportado_por="Nana",
+        tipo_esperado=TipoEsperado.AMBIGUA,
+        notas="Una persona sin pago, abono ni deuda no es una operación: no crea cliente ni registra nada.",
+        fuente="prueba 12",
+    ),
+]
+
+
+if __name__ == "__main__":
+    print(f"Casos de clientes y lotes: {len(CASOS_CLIENTES_LOTES)}")

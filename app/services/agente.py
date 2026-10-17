@@ -9,13 +9,17 @@ from app.services.agente_tools import (
     validar_montos_contra_catalogo,
 )
 from app.services.aclaraciones import guardar_aclaracion, unir_preguntas    
+from rapidfuzz import fuzz
+
+from app.models.models import Cliente
 from app.services.catalogo import obtener_catalogo_para_prompt
+from app.services.clientes import normalizar_nombre
 from app.services.confirmaciones import guardar_accion_pendiente
 
 client = Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
 
 SYSTEM_PROMPT = """Eres el asistente de Power Gym, un gimnasio en Colombia. Tu trabajo es leer
-mensajes de WhatsApp entre el equipo del gimnasio (Guillén, Mami, Nana) e
+mensajes de WhatsApp entre el equipo del gimnasio (Guillén, el entrenador; Betty, la administradora; Nana, la ayudante) e
 interpretarlos para mantener organizados los registros de clientes,
 membresías, pagos, deudas y ventas de productos.
 
@@ -152,7 +156,6 @@ CONTEXTO QUE RECIBIRÁS EN CADA MENSAJE
 - El catálogo actual de productos/servicios con sus precios de referencia.
 - Los tipos de membresía disponibles (Mensualidad, Quincena, Semana) con sus
   precios y duración.
-- El nombre de quien envió el mensaje (Guillén, Mami, o Nana).
 - El texto del mensaje a interpretar.
 
 CÓMO CERRAR TU RESPUESTA
@@ -209,7 +212,10 @@ def _armar_system(catalogo: dict) -> list:
     """
     texto_catalogo = (
         f"Catálogo de productos/servicios:\n{catalogo['productos_servicios']}\n\n"
-        f"Tipos de membresía:\n{catalogo['tipos_membresia']}"
+        f"Tipos de membresía:\n{catalogo['tipos_membresia']}\n\n"
+        f"Montos que identifican un solo concepto (regla E). Si el mensaje da uno de "
+        f"estos montos (tras la escala de la regla A, ej. 50 = 50.000) y no nombra el "
+        f"concepto, el concepto es este; no preguntes cuál es:\n{catalogo['montos_unicos']}"
     )
     return [
         {"type": "text", "text": SYSTEM_PROMPT},
@@ -217,6 +223,41 @@ def _armar_system(catalogo: dict) -> list:
     ]
 
  
+def _personas_sin_atender(db: Session, buscados: list[tuple[str, list[int]]],
+                          escrituras: list, dudas: list[dict]) -> list[dict]:
+    """
+    Cada persona que el modelo buscó con buscar_cliente debe terminar en una
+    operación o en una duda. En lotes el modelo a veces se salta una (ej. "Mario
+    Gómez pagó" sin monto: ni la registra ni pregunta), y esa parte del mensaje
+    se perdería en silencio. Devuelve una duda por cada persona olvidada.
+    """
+    ids_atendidos = {tc.input.get("cliente_id") for tc in escrituras} - {None}
+    nombres_atendidos = [tc.input["cliente_nombre"] for tc in escrituras if tc.input.get("cliente_nombre")]
+    nombres_atendidos += [c.nombre for c in db.query(Cliente).filter(Cliente.id.in_(ids_atendidos))]
+    texto_dudas = normalizar_nombre(" ".join(
+        f"{d['pregunta']} {d.get('texto_afectado') or ''}" for d in dudas
+    ))
+
+    olvidados, vistos = [], set()
+    for nombre, ids in buscados:
+        if set(ids) & ids_atendidos:
+            continue
+        # variante del nombre de alguien ya atendido (ej. buscó "Camilo Prueva" y "Camilo")
+        if any(fuzz.WRatio(nombre, otro, processor=normalizar_nombre) >= 80 for otro in nombres_atendidos):
+            continue
+        if fuzz.partial_ratio(normalizar_nombre(nombre), texto_dudas) >= 85:
+            continue
+        clave = frozenset(ids) or normalizar_nombre(nombre)
+        if clave in vistos:
+            continue
+        vistos.add(clave)
+        olvidados.append({
+            "pregunta": f"¿Qué registro para {nombre}? No me quedó claro en el mensaje.",
+            "texto_afectado": nombre,
+        })
+    return olvidados
+
+
 def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, debug: bool = False) -> dict:
     """
     Envía el mensaje al agente. Devuelve un diccionario con:
@@ -225,16 +266,20 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
     - uso: tokens sumados de todas las llamadas al modelo de este mensaje
     """
     system = _armar_system(obtener_catalogo_para_prompt(db))
-    contexto = (
-        f"Reportado por: {reportado_por}\n\n"
-        f"Mensaje: \"{texto}\""
-    )
+    # quién reporta NO va al modelo: desde el webhook llega como número de
+    # teléfono, y con ese número en el contexto el modelo mezclaba operaciones
+    # en los lotes (le asignaba a un cliente el pago de otro). No lo necesita
+    # para interpretar; el código lo agrega a cada operación (ver abajo).
+    contexto = f"Mensaje: \"{texto}\""
     uso = {campo: 0 for campo in CAMPOS_USO}
     uso["llamadas"] = 0
 
     # historial de la conversación con el modelo; crece en cada turno con
     # lo que pidió (assistant) y los resultados que le devolvemos (user)
     mensajes = [{"role": "user", "content": contexto}]
+    # (nombre buscado, ids encontrados) de cada buscar_cliente, para verificar
+    # al final que nadie del mensaje quedó sin operación ni pregunta
+    buscados: list[tuple[str, list[int]]] = []
 
     for turno in range(MAX_TURNOS):
         response = client.messages.create(
@@ -295,7 +340,13 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
                         "texto_afectado": None,
                     })
                 else:
-                    acciones.append({"tool": tc.name, "argumentos": tc.input})
+                    acciones.append({"tool": tc.name,
+                                     "argumentos": {**tc.input, "reportado_por": reportado_por}})
+
+            olvidados = _personas_sin_atender(db, buscados, escrituras, dudas)
+            if debug and olvidados:
+                print(f">>> personas sin operación ni duda: {[d['texto_afectado'] for d in olvidados]}")
+            dudas += olvidados
 
             if not acciones:
                 return {"tipo": "ambigua", "contenido": unir_preguntas(dudas), "uso": uso}
@@ -328,6 +379,8 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
         resultados_de_este_turno = []
         for tc in tool_calls:
             resultado_tool = ejecutar_tool(db, tc.name, tc.input, mensaje_original=texto)
+            if tc.name == "buscar_cliente":
+                buscados.append((tc.input["nombre"], [c["id"] for c in resultado_tool["clientes"]]))
             if debug:
                 print(f"RESULTADO {tc.name}: {resultado_tool}")
             resultados_de_este_turno.append({

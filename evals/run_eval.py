@@ -5,6 +5,7 @@ Corre el set de evaluación contra el agente.
     python -m evals.run_eval                          # todos los casos (para validar antes de dar algo por bueno)
     python -m evals.run_eval --set generalizacion     # solo el set held-out
     python -m evals.run_eval --set principal          # solo el set principal
+    python -m evals.run_eval --set clientes           # solo clientes nuevos y lotes
     python -m evals.run_eval --fallidos               # solo los que fallaron en la última corrida
                                                       # (se combina con --set)
 
@@ -22,14 +23,18 @@ from app.database import SessionLocal
 from app.services.agente import CAMPOS_USO, procesar_mensaje_con_agente
 from evals.casos_evaluacion import CASOS
 from evals.casos_generalizacion import CASOS_GENERALIZACION
+from evals.casos_clientes_lotes import CASOS_CLIENTES_LOTES
+from app.models.models import Cliente
+from app.services.clientes import normalizar_nombre
 
 ARCHIVO_RESULTADO = Path(__file__).parent / "ultimo_resultado.json"
 
 SETS = {
     "principal": CASOS,
     "generalizacion": CASOS_GENERALIZACION,
+    "clientes": CASOS_CLIENTES_LOTES,
 }
-TODOS_LOS_CASOS = CASOS + CASOS_GENERALIZACION
+TODOS_LOS_CASOS = CASOS + CASOS_GENERALIZACION + CASOS_CLIENTES_LOTES
 
 # USD por millón de tokens, claude-haiku-4-5. El caché se cobra aparte:
 # escribirlo cuesta 1.25x el input normal y leerlo 0.1x.
@@ -43,6 +48,51 @@ PRECIO_MTOK = {
 
 def costo_usd(uso: dict) -> float:
     return sum(uso.get(campo, 0) * precio for campo, precio in PRECIO_MTOK.items()) / 1_000_000
+
+
+def verificar_clientes(db, caso, resultado: dict) -> str | None:
+    """
+    Para los casos con clientes_existentes / clientes_nuevos / dudas_sobre:
+    revisa a quién se le asignó cada operación. Devuelve el motivo del fallo,
+    o None si está bien.
+    """
+    if not (caso.clientes_existentes or caso.clientes_nuevos or caso.dudas_sobre):
+        return None
+    contenido = resultado["contenido"]
+    if resultado["tipo"] == "accion_pendiente_confirmacion":
+        acciones, dudas = [contenido], []
+    elif resultado["tipo"] == "lote_pendiente_confirmacion":
+        acciones, dudas = contenido["acciones"], contenido["dudas"]
+    else:
+        return None  # el tipo ya falló o no aplica
+
+    mismo = lambda a, b: normalizar_nombre(a) == normalizar_nombre(b)
+    asignados = []  # (nombre, es_nuevo) de cada operación
+    for a in acciones:
+        args = a["argumentos"]
+        if args.get("cliente_id"):
+            cliente = db.get(Cliente, args["cliente_id"])
+            asignados.append((cliente.nombre if cliente else f"id {args['cliente_id']}", False))
+        elif args.get("cliente_nombre"):
+            asignados.append((args["cliente_nombre"], True))
+
+    for nombre in caso.clientes_existentes:
+        if not any(mismo(n, nombre) and not nuevo for n, nuevo in asignados):
+            return f"{nombre} no se usó por su cliente_id (asignados: {asignados})"
+    for nombre in caso.clientes_nuevos:
+        if not any(mismo(n, nombre) and nuevo for n, nuevo in asignados):
+            return f"{nombre} no va como cliente nuevo (asignados: {asignados})"
+    if caso.clientes_existentes or caso.clientes_nuevos:
+        esperados = caso.clientes_existentes + caso.clientes_nuevos
+        sobrantes = [n for n, _ in asignados if not any(mismo(n, e) for e in esperados)]
+        if sobrantes:
+            return f"operación para alguien que no debía tenerla: {sobrantes}"
+
+    texto_dudas = normalizar_nombre(" ".join(f"{d['pregunta']} {d.get('texto_afectado') or ''}" for d in dudas))
+    for nombre in caso.dudas_sobre:
+        if normalizar_nombre(nombre) not in texto_dudas:
+            return f"{nombre} no quedó como duda (dudas: {[d['pregunta'] for d in dudas]})"
+    return None
 
 
 def cargar_anterior() -> dict:
@@ -94,16 +144,18 @@ def main():
             acierto_tool = resultado["contenido"]["tool"] == caso.tool_esperada
         else:
             acierto_tool = True  # no aplica
+        motivo_clientes = verificar_clientes(db, caso, resultado) if acierto_tipo else None
 
         uso = resultado.get("uso", {})
         for campo in uso_total:
             uso_total[campo] += uso.get(campo, 0)
 
         resultados[caso.mensaje] = {
-            "ok": acierto_tipo and acierto_tool,
+            "ok": acierto_tipo and acierto_tool and motivo_clientes is None,
             "esperado": caso.tipo_esperado.value,
             "obtenido": tipo_obtenido,
             "detalle": resultado["contenido"],
+            "motivo": motivo_clientes,
             "uso": uso,
         }
 
@@ -122,6 +174,8 @@ def main():
         for mensaje, r in fallos.items():
             print(f"\nMensaje: \"{mensaje}\"")
             print(f"Esperado: {r['esperado']} | Obtenido: {r['obtenido']}")
+            if r.get("motivo"):
+                print(f"Motivo: {r['motivo']}")
             print(f"Detalle: {r['detalle']}")
 
     # --- tokens ---

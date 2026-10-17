@@ -21,6 +21,8 @@ TOOLS = [
         "name": "buscar_cliente",
         "description": (
             "Busca clientes por nombre con tolerancia a errores de tipeo. "
+            "Pasa el nombre COMPLETO tal como aparece en el mensaje, sin "
+            "acortarlo ni corregirlo (la tolerancia a errores la pone la búsqueda). "
             "Úsala SIEMPRE antes de registrar un pago, deuda o membresía para "
             "un cliente existente. Devuelve una lista -- si hay más de un "
             "resultado, es ambiguo y debes preguntar cuál es."
@@ -129,9 +131,8 @@ TOOLS = [
                         "required": ["tipo", "monto"],
                     },
                 },
-                "reportado_por": {"type": "string"},
             },
-            "required": ["monto_total", "metodo_pago", "lineas", "reportado_por"],
+            "required": ["monto_total", "metodo_pago", "lineas"],
         },
     },
     {
@@ -147,10 +148,9 @@ TOOLS = [
                 "metodo_pago": {"type": "string", "enum": ["EFECTIVO", "NEQUI", "QR", "TRANSFERENCIA"]},
                 "tipo_membresia_id": {"type": "integer"},
                 "producto_servicio_id": {"type": "integer"},
-                "reportado_por": {"type": "string"},
 
             },
-            "required": ["monto_pagado", "monto_esperado", "metodo_pago", "reportado_por"],
+            "required": ["monto_pagado", "monto_esperado", "metodo_pago"],
         },
     },
     {
@@ -163,9 +163,8 @@ TOOLS = [
                 "cliente_nombre": {"type": "string", "description": "SOLO cuando buscar_cliente no encontró a la persona (cliente_id null): su nombre completo como aparece en el mensaje. El sistema la registra como cliente nuevo junto con el pago, al confirmar. Nunca lo mandes junto con un cliente_id."},
                 "monto": {"type": "number"},
                 "concepto": {"type": "string"},
-                "reportado_por": {"type": "string"},
             },
-            "required": ["monto", "reportado_por"],
+            "required": ["monto"],
         },
     },
 

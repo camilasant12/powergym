@@ -21,7 +21,7 @@ agente (extracción multi-evento por mensaje). Este set se enfoca en mensajes
 de una sola operación, que es el caso de uso actual del agente.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 
 
@@ -29,6 +29,7 @@ class TipoEsperado(str, Enum):
     ACCION = "accion_pendiente_confirmacion"
     CONSULTA = "consulta_resuelta"
     AMBIGUA = "ambigua"
+    LOTE = "lote_pendiente_confirmacion"  # varias operaciones en un mensaje
 
 
 @dataclass
@@ -39,6 +40,15 @@ class CasoEvaluacion:
     tool_esperada: str | None = None  # solo aplica si tipo_esperado es ACCION
     notas: str = ""
     fuente: str = ""  # línea aproximada del _chat.txt original, para trazabilidad
+    # Opcionales, para verificar a quién se le asigna cada operación (ACCION o LOTE):
+    # - clientes_existentes: deben usarse por su cliente_id (no crearse de nuevo)
+    # - clientes_nuevos: deben ir como cliente_nombre (se crean al confirmar)
+    # Si se indica alguno, toda operación debe ser de una de esas personas:
+    # una operación de alguien más es un pago inventado.
+    # - dudas_sobre: personas que deben quedar como pregunta, no como operación
+    clientes_existentes: list[str] = field(default_factory=list)
+    clientes_nuevos: list[str] = field(default_factory=list)
+    dudas_sobre: list[str] = field(default_factory=list)
 
 
 CASOS: list[CasoEvaluacion] = [

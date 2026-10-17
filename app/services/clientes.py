@@ -1,8 +1,15 @@
 # app/services/clientes.py
-from rapidfuzz import process, fuzz
+import unicodedata
+from rapidfuzz import process, fuzz, utils
 from sqlalchemy.orm import Session
 from app.models.models import Cliente
 from app.services.membresias import get_membresia_estado
+
+def normalizar_nombre(nombre: str) -> str:
+    """Minúsculas, sin tildes ni signos: 'Sánchez' y 'sanchez' comparan igual."""
+    sin_tildes = unicodedata.normalize("NFKD", nombre).encode("ascii", "ignore").decode()
+    return utils.default_process(sin_tildes)
+
 
 #Find a Customer by name with tolerance for typos. Returns a list because there can be 0, 1, or multiple matches (real ambiguity).
 
@@ -22,10 +29,22 @@ def buscar_cliente(db: Session,
         nombre_buscado,
         nombres,
         scorer=fuzz.WRatio,
+        # sin esto la comparación distingue mayúsculas: "camilo prueba" no
+        # alcanzaba el umbral contra "Camilo Prueba", y en WhatsApp casi todo
+        # llega en minúsculas
+        processor=normalizar_nombre,
         limit=5,
     )
     # resultados: lista de (nombre_encontrado, score, cliente_id)
     matches_id = [cliente_id for _, score, cliente_id in resultados if score >= umbral]
+
+    # Si el nombre coincide exacto con alguien, ese es: "Iván David" no debe
+    # traer también a "Juan David Ortega" (85 por compartir "David").
+    # Con dos clientes de nombre idéntico vuelven los dos y sigue siendo ambiguo.
+    buscado = normalizar_nombre(nombre_buscado)
+    exactos = [cid for cid in matches_id if normalizar_nombre(nombres[cid]) == buscado]
+    if exactos:
+        matches_id = exactos
 
     return [c for c in clientes if c.id in matches_id]
 
