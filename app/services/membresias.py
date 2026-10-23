@@ -36,7 +36,8 @@ def activar_membresia(
         cliente_id: int, 
         tipo_membresia_id: int,
         reportado_por: str,
-        mensaje_original: str
+        mensaje_original: str,
+        pago_id: int | None = None,
 ) -> Membresia:
     tipo = obtener_tipo_membresia(db, tipo_membresia_id)
 
@@ -59,6 +60,7 @@ def activar_membresia(
     nueva_membresia = crear_periodo_membresia(
         db, cliente_id, tipo_membresia_id, fecha_inicio=fecha_inicio_nueva, dias=tipo.dias
     )
+    nueva_membresia.pago_id = pago_id
     db.flush()  # para obtener nueva_membresia.id antes del commit
     
 
@@ -162,3 +164,72 @@ def obtener_membresias_por_vencer(
         }
         for membresia in membresias
     ]
+##Para actualizar fecha de inicio y fin de una membresía creada por un pago, dejando registro del cambio en un evento en 
+## caso de que no concuerden las fechas.
+def corregir_inicio_membresia(
+    db: Session,
+    pago_id: int,
+    nueva_fecha_inicio: date,
+    reportado_por: str,
+    motivo: str,
+    commit: bool = True,
+) -> Membresia:
+    """Mueve fecha_inicio y fecha_fin de la membresía creada por un pago.
+    El pago no se toca; el cambio queda como evento con valores anterior y nuevo.
+    La corrección la aprueba una persona; estas validaciones solo evitan que un
+    error aprobado deje datos inconsistentes (no ajustan la fecha por su cuenta)."""
+    if nueva_fecha_inicio > date.today():
+        raise ValueError("La nueva fecha de inicio no puede ser futura")
+
+    membresias = db.query(Membresia).filter(Membresia.pago_id == pago_id).all()
+    if not membresias:
+        raise ValueError(f"El pago {pago_id} no generó ninguna membresía")
+    if len(membresias) > 1:
+        raise ValueError(f"El pago {pago_id} generó varias membresías; corrígelo a mano")
+    m = membresias[0]
+
+    posterior = (
+        db.query(Membresia)
+        .filter(Membresia.cliente_id == m.cliente_id, Membresia.id != m.id,
+                Membresia.fecha_fin > m.fecha_fin)
+        .first()
+    )
+    if posterior is not None:
+        raise ValueError("Esa membresía ya tiene otra posterior; corrígelo a mano")
+
+    # renovación: si el cliente tenía otra membresía, la nueva no puede empezar
+    # antes de que esa termine (se solaparían)
+    previa = (
+        db.query(Membresia)
+        .filter(Membresia.cliente_id == m.cliente_id, Membresia.id != m.id)
+        .order_by(Membresia.fecha_fin.desc())
+        .first()
+    )
+    if previa is not None and nueva_fecha_inicio <= previa.fecha_fin:
+        raise ValueError(
+            f"Se solapa con la membresía anterior, que termina el {previa.fecha_fin.isoformat()}: "
+            f"es una renovación y empieza el día siguiente"
+        )
+
+    tipo = db.get(TipoMembresia, m.tipo_membresia_id)
+    anterior = {"fecha_inicio": m.fecha_inicio.isoformat(), "fecha_fin": m.fecha_fin.isoformat()}
+    m.fecha_inicio = nueva_fecha_inicio
+    m.fecha_fin = nueva_fecha_inicio + timedelta(days=tipo.dias)
+
+    registrar_evento(
+        db,
+        tipo="MEMBRESIA_FECHA_CORREGIDA",
+        cliente_id=m.cliente_id,
+        reportado_por=reportado_por,
+        mensaje_original=motivo,
+        estado="CONFIRMADO",
+        ref_pago_id=pago_id,
+        datos={"anterior": anterior,
+               "nueva": {"fecha_inicio": m.fecha_inicio.isoformat(), "fecha_fin": m.fecha_fin.isoformat()}},
+    )
+    if commit:
+        db.commit()
+        db.refresh(m)
+    else:
+        db.flush()
+    return m

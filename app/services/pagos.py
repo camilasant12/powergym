@@ -66,7 +66,8 @@ def registrar_pago(
                     cliente_id=cliente_id,
                     tipo_membresia_id=tipo_membresia_id,
                     reportado_por=reportado_por,
-                    mensaje_original=mensaje_original
+                    mensaje_original=mensaje_original,
+                    pago_id=pago.id,
                 )
                
 

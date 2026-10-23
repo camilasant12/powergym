@@ -12,6 +12,7 @@ def registrar_evento(
     cliente_id: int | None = None,
     mensaje_original: str | None = None,
     ref_pago_id: int | None = None,
+    datos: dict | None = None,
 ) -> Evento:
     evento = Evento(
         tipo=tipo,
@@ -20,6 +21,7 @@ def registrar_evento(
         mensaje_original=mensaje_original,
         estado=estado,
         ref_pago_id=ref_pago_id,
+        datos=datos,
     )
     db.add(evento)
     # ojo: NO hace commit aquí -- lo comitea quien llama (register_payment),

@@ -68,6 +68,7 @@ class Membresia(Base):
     estado: Mapped[EstadoMembresia] = mapped_column(
         Enum(EstadoMembresia, name="estado_membresia"), default=EstadoMembresia.ACTIVA
     )
+    pago_id: Mapped[int | None] = mapped_column(ForeignKey("pagos.id"), nullable=True)
 
     cliente: Mapped["Cliente"] = relationship(back_populates="membresias")
     tipo_membresia: Mapped["TipoMembresia"] = relationship()
@@ -125,6 +126,7 @@ class Evento(Base):
     timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     estado: Mapped[str] = mapped_column(String(30), nullable=False)
     ref_pago_id: Mapped[int | None] = mapped_column(ForeignKey("pagos.id"), nullable=True)
+    datos: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class TipoMembresia(Base):
