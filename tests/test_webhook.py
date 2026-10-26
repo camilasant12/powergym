@@ -1,3 +1,4 @@
+import pytest
 import json
 
 from fastapi.testclient import TestClient
@@ -9,6 +10,12 @@ from app.database import Base, get_db
 from app.main import app
 from app.models.models import MensajeRaw
 from app.routers import webhook
+
+@pytest.fixture(autouse=True)
+def sin_filtro_de_numeros(monkeypatch):
+    """Los tests no deben depender del .env: se desactiva el filtro de números autorizados."""
+    monkeypatch.delenv("WHATSAPP_ALLOWED_NUMBERS", raising=False)
+    monkeypatch.delenv("WHATSAPP_EQUIPO", raising=False)
 
 
 def test_webhook_guarda_mensaje_raw(monkeypatch):
@@ -59,4 +66,60 @@ def test_webhook_guarda_mensaje_raw(monkeypatch):
         Base.metadata.drop_all(engine)
 
     assert response.status_code == 200
-    assert response.json() == {"status": "consulta_resuelta", "resultado": "ok"}
+    # "respuesta" es el texto que el gateway escribe en el grupo
+    assert response.json() == {"status": "consulta_resuelta", "resultado": "ok", "respuesta": "ok"}
+
+
+def test_webhook_ignora_mensaje_duplicado(monkeypatch):
+    """El mismo mensaje de WhatsApp (mismo id) entregado dos veces se procesa una sola vez."""
+    llamadas = []
+
+    def agente_falso(db, contenido, reportado_por):
+        llamadas.append(contenido)
+        return {"tipo": "consulta_resuelta", "contenido": "ok"}
+
+    monkeypatch.setattr(webhook, "procesar_mensaje_con_agente", agente_falso)
+
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine)
+
+    def override_get_db():
+        with session_factory() as db:
+            yield db
+
+    payload = {
+        "entry": [{
+            "changes": [{
+                "value": {
+                    "messages": [{
+                        "id": "wamid.ABC123",
+                        "from": "573001234567",
+                        "type": "text",
+                        "timestamp": "1788048000",
+                        "text": {"body": "Juan pagó la mensualidad"},
+                    }]
+                }
+            }]
+        }]
+    }
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        cliente = TestClient(app)
+        primera = cliente.post("/webhook", json=payload)
+        segunda = cliente.post("/webhook", json=payload)
+        with session_factory() as db:
+            guardados = db.query(MensajeRaw).count()
+    finally:
+        app.dependency_overrides.clear()
+        Base.metadata.drop_all(engine)
+
+    assert primera.json()["status"] == "consulta_resuelta"
+    assert segunda.json() == {"status": "duplicado"}   # sin "respuesta": el bot no dice nada
+    assert guardados == 1
+    assert len(llamadas) == 1                          # el agente (y su costo) corrió una sola vez

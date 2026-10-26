@@ -1,8 +1,9 @@
-from datetime import date, datetime, time
+from datetime import date
 from decimal import Decimal
 from sqlalchemy import func as sqlfunc
 from sqlalchemy.orm import Session
 from app.models.models import EstadoPago, Pago
+from app.services import fechas
 
 def get_cierre_diario(db: Session, fecha: date | None = None) -> dict:
     """
@@ -11,16 +12,17 @@ def get_cierre_diario(db: Session, fecha: date | None = None) -> dict:
     porque un solo pago puede tener líneas de ambas categorías.
     """
     if fecha is None:
-        fecha = date.today()
+        fecha = fechas.hoy()
 
-    inicio_dia = datetime.combine(fecha, time.min)
-    fin_dia = datetime.combine(fecha, time.max)
+    # el día en hora de Colombia: un pago de las 8 p.m. es de ese día aunque
+    # en UTC ya sea el siguiente
+    inicio_dia, inicio_dia_siguiente = fechas.limites_del_dia(fecha)
 
     pagos_del_dia = (
         db.query(Pago)
         .filter(
             Pago.timestamp >= inicio_dia,
-            Pago.timestamp <= fin_dia,
+            Pago.timestamp < inicio_dia_siguiente,
             Pago.estado == EstadoPago.CONFIRMADO,  # los pendientes de aclaración no cuentan aún
         )
         .all()
@@ -43,7 +45,7 @@ def get_cierre_diario(db: Session, fecha: date | None = None) -> dict:
         db.query(Pago)
         .filter(
             Pago.timestamp >= inicio_dia,
-            Pago.timestamp <= fin_dia,
+            Pago.timestamp < inicio_dia_siguiente,
             Pago.estado == EstadoPago.PENDIENTE_ACLARACION,
         )
         .count()

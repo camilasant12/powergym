@@ -7,7 +7,7 @@ from app.models.models import Cliente
 
 TEST_DATABASE_URL = "postgresql+psycopg2://power_gym:powergym12.@localhost:5432/power_gym_test_db"
 
-engine = create_engine(TEST_DATABASE_URL)
+engine = create_engine(TEST_DATABASE_URL, connect_args={"options": "-c timezone=America/Bogota"})
 TestSessionLocal = sessionmaker(bind=engine)
 
 

@@ -166,6 +166,10 @@ class MensajeRaw(Base):
     mensaje: Mapped[str] = mapped_column(Text, nullable=False)
     timestamp: Mapped[datetime | None] = mapped_column(DateTime(), nullable=True)
     payload_raw: Mapped[str] = mapped_column(String(), nullable=False)
+    # id que WhatsApp le da a cada mensaje. UNIQUE: la base de datos misma impide guardar
+    # dos veces el mismo mensaje. Nullable: los mensajes viejos y las pruebas con curl no lo traen
+    # (en PostgreSQL varios NULL no cuentan como repetidos).
+    mensaje_id: Mapped[str | None] = mapped_column(String(100), nullable=True, unique=True)
 
 ##Tabla de acciones pentientes
 class EstadoAccionPendiente(str, enum.Enum):

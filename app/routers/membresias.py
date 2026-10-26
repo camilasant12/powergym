@@ -12,7 +12,7 @@ router = APIRouter(
 
 @router.get("/por-vencer")
 def listar_membresias_por_vencer(
-    days: int = 7,
+    days: int = 3,
     db: Session = Depends(get_db),
 ):
     try:

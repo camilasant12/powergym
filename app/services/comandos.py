@@ -55,7 +55,7 @@ def ejecutar_comando(db, comando: ComandoConocido) -> str:
         return f"Hay {len(pendientes)} pagos pendientes de aclarar."
 
     elif comando == ComandoConocido.VENCIMIENTOS:
-        vencimientos = obtener_membresias_por_vencer(db=db, days=3)
+        vencimientos = obtener_membresias_por_vencer(db=db)
         if not vencimientos:
             return "No hay vencimientos próximos."
         return "\n".join(f"- {m['cliente_nombre']}: {m['fecha_fin']}" for m in vencimientos)

@@ -1,6 +1,7 @@
 # tests/test_modificacion_membresia.py
 from datetime import date, timedelta
 from decimal import Decimal
+from app.services.fechas import hoy
 
 import pytest
 
@@ -10,7 +11,7 @@ from app.models.models import (
 )
 from app.services.membresias import activar_membresia, corregir_inicio_membresia
 
-HOY = date.today()
+HOY = hoy()
 
 
 def _cliente_y_mensualidad(db):

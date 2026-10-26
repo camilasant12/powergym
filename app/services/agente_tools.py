@@ -84,7 +84,7 @@ TOOLS = [
         "input_schema": {
             "type": "object",
             "properties": {
-                "days": {"type": "integer", "description": "Días hacia adelante a considerar. Por defecto 3.", "default": 3}
+                "days": {"type": "integer", "description": "Cuántos días mirar contando hoy: 3 = hoy, mañana y pasado mañana (por defecto). Las ya vencidas no salen.", "default": 3}
             },
         },
     },

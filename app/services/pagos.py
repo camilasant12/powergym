@@ -1,9 +1,10 @@
 # app/services/pagos.py
-from datetime import date, datetime, time
+from datetime import date
 from decimal import Decimal
 from sqlalchemy.orm import Session
 from app.models.models import Pago, PagoLinea, MetodoPago, EstadoPago, TipoPago
 from app.services.clientes import asegurar_cliente
+from app.services import fechas
 from app.services.eventos import registrar_evento
 from app.services.membresias import activar_membresia
 from app.services.deudas import registrar_deuda
@@ -178,14 +179,12 @@ def get_pagos_cliente(db: Session, cliente_id: int, fecha: date | None = None) -
     Con fecha, solo los de ese día."""
     query = db.query(Pago).filter(Pago.cliente_id == cliente_id)
     if fecha is not None:
-        query = query.filter(
-            Pago.timestamp >= datetime.combine(fecha, time.min),
-            Pago.timestamp <= datetime.combine(fecha, time.max),
-        )
+        inicio, inicio_siguiente = fechas.limites_del_dia(fecha)
+        query = query.filter(Pago.timestamp >= inicio, Pago.timestamp < inicio_siguiente)
     return [
         {
             "pago_id": p.id,
-            "fecha": p.timestamp.date().isoformat(),
+            "fecha": p.timestamp.astimezone(fechas.ZONA_HORARIA).date().isoformat(),
             "monto_total": str(p.monto_total),
             "metodo_pago": p.metodo_pago.value,
             "estado": p.estado.value,

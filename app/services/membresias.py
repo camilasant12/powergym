@@ -2,7 +2,8 @@ from datetime import date, timedelta
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, func
 from app.models.models import Cliente, Membresia, EstadoMembresia, TipoMembresia, TipoMembresiaEnum
-from app.services.eventos import registrar_evento 
+from app.services.eventos import registrar_evento
+from app.services import fechas
 
 
 def crear_periodo_membresia(
@@ -48,7 +49,7 @@ def activar_membresia(
         .first()
     )
 
-    hoy = date.today()
+    hoy = fechas.hoy()
 
     if ultima_membresia is None:
         fecha_inicio_nueva = hoy
@@ -86,7 +87,7 @@ def get_membresia_estado(db: Session, cliente_id: int) -> dict:
     if ultima_membresia is None:
         return {"estado": "SIN_MEMBRESIA", "fecha_fin": None}
 
-    hoy = date.today()
+    hoy = fechas.hoy()
     estado = EstadoMembresia.ACTIVA if ultima_membresia.fecha_fin >= hoy else EstadoMembresia.VENCIDA
 
     return {
@@ -101,23 +102,24 @@ def get_membresia_estado(db: Session, cliente_id: int) -> dict:
 
 def obtener_membresias_por_vencer(
     db: Session,
-    days: int = 7,
+    days: int = 3,
     as_of: date | None = None,
 ) -> list[dict]:
     """
-    Devuelve clientes cuya membresía más reciente:
-    - ya venció
-    - o vencerá dentro de los próximos `days` días.
+    Clientes cuya membresía más reciente vence dentro de los próximos `days`
+    días contando hoy: con el valor por defecto (3), hoy, mañana y pasado
+    mañana. Ordenados por fecha de vencimiento.
 
-    Solo considera la última membresía registrada de cada cliente.
+    Las que ya vencieron no salen. Solo cuenta la última membresía de cada
+    cliente: quien ya renovó no aparece.
     """
 
-    if days < 0:
-        raise ValueError("days no puede ser negativo")
+    if days < 1:
+        raise ValueError("days debe ser al menos 1 (1 = solo hoy)")
 
-    as_of = as_of or date.today()
+    as_of = as_of or fechas.hoy()
 
-    fecha_limite = as_of + timedelta(days=days)
+    fecha_limite = as_of + timedelta(days=days - 1)
 
     # Obtener la última fecha_fin de membresía por cliente
     ultima_membresia = (
@@ -139,7 +141,8 @@ def obtener_membresias_por_vencer(
             ),
         )
         .filter(
-            Membresia.fecha_fin <= fecha_limite
+            Membresia.fecha_fin >= as_of,
+            Membresia.fecha_fin <= fecha_limite,
         )
         .order_by(Membresia.fecha_fin.asc())
         .all()
@@ -148,7 +151,7 @@ def obtener_membresias_por_vencer(
     return [
         {
             "cliente_id": membresia.cliente_id,
-            "nombre": membresia.cliente.nombre,
+            "cliente_nombre": membresia.cliente.nombre,
             "telefono": membresia.cliente.telefono,
             "membresia_id": membresia.id,
             "fecha_fin": membresia.fecha_fin,
@@ -160,7 +163,6 @@ def obtener_membresias_por_vencer(
                 if membresia.tipo_membresia
                 else None
             ),
-            "estado": membresia.estado.value,
         }
         for membresia in membresias
     ]
@@ -178,7 +180,7 @@ def corregir_inicio_membresia(
     El pago no se toca; el cambio queda como evento con valores anterior y nuevo.
     La corrección la aprueba una persona; estas validaciones solo evitan que un
     error aprobado deje datos inconsistentes (no ajustan la fecha por su cuenta)."""
-    if nueva_fecha_inicio > date.today():
+    if nueva_fecha_inicio > fechas.hoy():
         raise ValueError("La nueva fecha de inicio no puede ser futura")
 
     membresias = db.query(Membresia).filter(Membresia.pago_id == pago_id).all()

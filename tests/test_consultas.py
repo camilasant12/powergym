@@ -49,7 +49,7 @@ def test_get_expiring_memberships_filters_and_orders(query_db):
 
     result = obtener_membresias_por_vencer(query_db, days=7, as_of=hoy)
 
-    assert [item["nombre"] for item in result] == ["Ana"]
+    assert [item["cliente_nombre"] for item in result] == ["Ana"]
     assert result[0]["dias_restantes"] == 2
 
 
