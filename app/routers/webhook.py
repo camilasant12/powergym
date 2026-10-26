@@ -116,10 +116,13 @@ async def recibir_mensaje(
             #    porque el mensaje que llega probablemente responde a eso.
             aclaracion_pendiente = hay_aclaracion_pendiente(db, telefono)
             if aclaracion_pendiente is not None:
-                resolver_aclaracion(db, aclaracion_pendiente.id, respuesta=contenido)
                 resultado_agente = procesar_respuesta_aclaracion(
                     db, aclaracion_pendiente, contenido, reportado_por=reportado_por
                 )
+                # Si el agente dice que el mensaje no tenía nada que ver (charla en el grupo),
+                # la aclaración sigue pendiente: la respuesta de verdad todavía no llegó.
+                if resultado_agente["tipo"] != "ignorado":
+                    resolver_aclaracion(db, aclaracion_pendiente.id, respuesta=contenido)
                 resultado_final = manejar_resultado_agente(
                     db, resultado_agente, telefono=telefono, contenido=contenido, reportado_por=reportado_por
                 )

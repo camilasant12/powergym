@@ -6,6 +6,7 @@ Corre el set de evaluación contra el agente.
     python -m evals.run_eval --set generalizacion     # solo el set held-out
     python -m evals.run_eval --set principal          # solo el set principal
     python -m evals.run_eval --set clientes           # solo clientes nuevos y lotes
+    python -m evals.run_eval --set ignorar            # charla de grupo (debe callar) + casos trampa
     python -m evals.run_eval --fallidos               # solo los que fallaron en la última corrida
                                                       # (se combina con --set)
 
@@ -24,6 +25,7 @@ from app.services.agente import CAMPOS_USO, procesar_mensaje_con_agente
 from evals.casos_evaluacion import CASOS
 from evals.casos_generalizacion import CASOS_GENERALIZACION
 from evals.casos_clientes_lotes import CASOS_CLIENTES_LOTES
+from evals.casos_ignorar import CASOS_IGNORAR
 from app.models.models import Cliente
 from app.services.clientes import normalizar_nombre
 
@@ -33,8 +35,9 @@ SETS = {
     "principal": CASOS,
     "generalizacion": CASOS_GENERALIZACION,
     "clientes": CASOS_CLIENTES_LOTES,
+    "ignorar": CASOS_IGNORAR,
 }
-TODOS_LOS_CASOS = CASOS + CASOS_GENERALIZACION + CASOS_CLIENTES_LOTES
+TODOS_LOS_CASOS = CASOS + CASOS_GENERALIZACION + CASOS_CLIENTES_LOTES + CASOS_IGNORAR
 
 # USD por millón de tokens, claude-haiku-4-5. El caché se cobra aparte:
 # escribirlo cuesta 1.25x el input normal y leerlo 0.1x.

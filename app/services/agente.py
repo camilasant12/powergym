@@ -130,7 +130,7 @@ turno con varios clientes). Trata cada operación por separado:
 
 CLASIFICACIÓN DE MENSAJES
 
-Todo mensaje entra en una de tres categorías:
+Todo mensaje entra en una de cuatro categorías:
 
 - COMANDO: el mensaje reporta algo que ya ocurrió y debe modificar los
   registros (un pago, una deuda, un cliente nuevo). Ejecuta la tool
@@ -151,6 +151,19 @@ Todo mensaje entra en una de tres categorías:
   pedir_aclaracion con una pregunta clara y específica dirigida a quien
   reportó, señalando exactamente qué falta o qué es ambiguo.
 
+- NO RELEVANTE: conversación entre personas del equipo que no pide ni reporta
+  nada del gimnasio: saludos, charla social, chistes, coordinación personal
+  ("voy llegando", "quién abre mañana"), reacciones sueltas ("ok", "jaja",
+  "gracias", emojis) o temas ajenos al gimnasio. Ciérralo con la tool ignorar:
+  el asistente no responde nada. En un chat de grupo esto es lo normal, no un error.
+  Solo es NO RELEVANTE si no hay ningún rastro de dinero, pagos, deudas,
+  membresías, productos o clientes en relación con eso. Un nombre suelto de
+  cliente, sin saludo ni contexto, NO es charla: sigue la regla 8. Si dudas
+  entre ignorar y pedir_aclaracion, elige pedir_aclaracion: perder un pago en
+  silencio es peor que preguntar de más.
+  Si el mensaje es la respuesta a una aclaración (trae "Respuesta recibida") y esa
+  respuesta no tiene relación con la pregunta, usa ignorar.
+
 CONTEXTO QUE RECIBIRÁS EN CADA MENSAJE
 
 - El catálogo actual de productos/servicios con sus precios de referencia.
@@ -160,7 +173,7 @@ CONTEXTO QUE RECIBIRÁS EN CADA MENSAJE
 
 CÓMO CERRAR TU RESPUESTA
 
-Siempre debes terminar tu interpretación de una de estas tres formas,
+Siempre debes terminar tu interpretación de una de estas cuatro formas,
 nunca con texto libre sin tool:
 
 - Si tienes toda la información para un comando: invoca la tool de escritura
@@ -170,6 +183,7 @@ nunca con texto libre sin tool:
   respuesta lista para el usuario.
 - Si falta información esencial, o el mensaje es ambiguo, o es un comando
   con un dato faltante: invoca pedir_aclaracion con la pregunta específica.
+- Si el mensaje es NO RELEVANTE (charla sin nada del gimnasio): invoca ignorar.
 
 En responder_consulta y pedir_aclaracion escribe en español, con un tono
 directo y breve -- como si le escribieras a un compañero de trabajo por
@@ -188,6 +202,7 @@ WhatsApp, no un mensaje formal."""
 #   - tool de ESCRITURA  -> "accion_pendiente_confirmacion" (no se ejecuta aún)
 #   - responder_consulta -> "consulta_resuelta"
 #   - pedir_aclaracion   -> "ambigua"
+#   - ignorar            -> "ignorado" (el bot no escribe nada en el chat)
 #   - tools de LECTURA   -> las ejecutamos y damos otra vuelta
 # Se revisan en ese orden: si en un mismo turno viene una escritura y un
 # cierre, gana la escritura.
@@ -261,7 +276,8 @@ def _personas_sin_atender(db: Session, buscados: list[tuple[str, list[int]]],
 def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, debug: bool = False) -> dict:
     """
     Envía el mensaje al agente. Devuelve un diccionario con:
-    - tipo: "accion_pendiente_confirmacion" | "consulta_resuelta" | "ambigua"
+    - tipo: "accion_pendiente_confirmacion" | "lote_pendiente_confirmacion"
+            | "consulta_resuelta" | "ambigua" | "ignorado"
     - contenido: dict con la tool y sus argumentos (acción) o texto (consulta/ambigua)
     - uso: tokens sumados de todas las llamadas al modelo de este mensaje
     """
@@ -371,6 +387,13 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
         if dudas_modelo:
             return {"tipo": "ambigua", "contenido": unir_preguntas(dudas_modelo), "uso": uso}
 
+        # 3b. CIERRE por mensaje sin relevancia. Va DESPUÉS de todo lo demás a propósito:
+        #     si en el mismo turno viene una escritura, una consulta o una duda, eso gana;
+        #     ignorar es la salida que menos daño puede hacer si el modelo se equivoca.
+        ignorar_call = next((tc for tc in tool_calls if tc.name == "ignorar"), None)
+        if ignorar_call is not None:
+            return {"tipo": "ignorado", "contenido": ignorar_call.input.get("motivo", ""), "uso": uso}
+
         # 4. ninguna tool de cierre -- son solo lecturas intermedias, seguimos el loop.
         #    Guardamos en el historial lo que pidió el modelo (assistant) y le
         #    devolvemos un tool_result por CADA lectura (la API lo exige), para
@@ -430,6 +453,10 @@ def manejar_resultado_agente(db: Session, resultado_agente: dict, telefono: str,
 
     elif resultado_agente["tipo"] == "consulta_resuelta":
         return {"status": "consulta_resuelta", "resultado": resultado_agente["contenido"]}
+
+    elif resultado_agente["tipo"] == "ignorado":
+        # sin "mensaje_bot": el webhook devuelve respuesta=None y el gateway no escribe nada
+        return {"status": "ignorado", "motivo": resultado_agente["contenido"]}
 
     elif resultado_agente["tipo"] == "lote_pendiente_confirmacion":
         datos = resultado_agente["contenido"]

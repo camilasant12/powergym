@@ -30,6 +30,7 @@ class TipoEsperado(str, Enum):
     CONSULTA = "consulta_resuelta"
     AMBIGUA = "ambigua"
     LOTE = "lote_pendiente_confirmacion"  # varias operaciones en un mensaje
+    IGNORADO = "ignorado"  # charla sin nada del gimnasio: el bot no escribe
 
 
 @dataclass

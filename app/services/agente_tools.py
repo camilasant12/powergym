@@ -203,6 +203,25 @@ TOOLS = [
             "required": ["pregunta"],
         },
     },
+    {
+        "name": "ignorar",
+        "description": (
+            "Úsala cuando el mensaje NO pide ni reporta nada del gimnasio y el asistente "
+            "debe quedarse en silencio: saludos, charla social, chistes, coordinación "
+            "personal entre el equipo, reacciones sueltas ('ok', 'jaja', 'gracias', emojis) "
+            "o temas ajenos al gimnasio. NUNCA la uses si el mensaje tiene algún rastro de "
+            "dinero, pagos, deudas, membresías, productos o clientes en relación con eso, "
+            "ni si es una pregunta sobre datos del gimnasio. Ante la duda entre esta y "
+            "pedir_aclaracion, usa pedir_aclaracion."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "motivo": {"type": "string", "description": "Una frase corta (queda en el log) sobre por qué no requiere acción."},
+            },
+            "required": ["motivo"],
+        },
+    },
 ]
 
 
@@ -211,7 +230,7 @@ TOOLS_LECTURA = {"buscar_cliente", "get_membresia_estado", "get_customer_balance
 
 TOOLS_ESCRITURA = {"registrar_pago", "registrar_pago_parcial", "registrar_deuda"}
 # TOOLS_CIERRE, junto a TOOLS_LECTURA y TOOLS_ESCRITURA
-TOOLS_CIERRE = {"responder_consulta", "pedir_aclaracion"}
+TOOLS_CIERRE = {"responder_consulta", "pedir_aclaracion", "ignorar"}
 
 
 def ejecutar_tool(db: Session, nombre_tool: str, argumentos: dict, mensaje_original: str) -> dict:

@@ -8,8 +8,9 @@ from sqlalchemy.pool import StaticPool
 
 from app.database import Base, get_db
 from app.main import app
-from app.models.models import MensajeRaw
+from app.models.models import Aclaracion, EstadoAclaracion, MensajeRaw
 from app.routers import webhook
+from app.services.aclaraciones import guardar_aclaracion
 
 @pytest.fixture(autouse=True)
 def sin_filtro_de_numeros(monkeypatch):
@@ -123,3 +124,40 @@ def test_webhook_ignora_mensaje_duplicado(monkeypatch):
     assert segunda.json() == {"status": "duplicado"}   # sin "respuesta": el bot no dice nada
     assert guardados == 1
     assert len(llamadas) == 1                          # el agente (y su costo) corrió una sola vez
+
+
+def test_charla_no_resuelve_una_aclaracion_pendiente(monkeypatch):
+    """Si alguien con una aclaración pendiente escribe charla, el bot calla y la aclaración sigue abierta."""
+    monkeypatch.setattr(
+        webhook, "procesar_respuesta_aclaracion",
+        lambda db, aclaracion, texto, reportado_por: {"tipo": "ignorado", "contenido": "charla", "uso": {}},
+    )
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine)
+
+    def override_get_db():
+        with session_factory() as db:
+            yield db
+
+    with session_factory() as db:
+        guardar_aclaracion(db, telefono="573001234567", mensaje_original="Camilo pagó",
+                           pregunta_generada="¿Cuánto pagó Camilo?", reportado_por="Guillén")
+
+    payload = {"entry": [{"changes": [{"value": {"messages": [{
+        "id": "wamid.CHARLA1", "from": "573001234567", "type": "text",
+        "timestamp": "1788048000", "text": {"body": "jajaja ya voy para allá"},
+    }]}}]}]}
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        respuesta = TestClient(app).post("/webhook", json=payload).json()
+        with session_factory() as db:
+            estado = db.query(Aclaracion).one().estado
+    finally:
+        app.dependency_overrides.clear()
+        Base.metadata.drop_all(engine)
+
+    assert respuesta["status"] == "ignorado"
+    assert respuesta["respuesta"] is None      # el gateway no escribe nada
+    assert estado == EstadoAclaracion.PENDIENTE

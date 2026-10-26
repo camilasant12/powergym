@@ -1,19 +1,20 @@
 {
-  "fecha": "2026-10-17T23:20:29",
+  "fecha": "2026-10-26T19:10:44",
   "estado": {
     "principal": "20/20",
     "generalizacion": "14/14",
-    "clientes": "8/8"
+    "clientes": "8/8",
+    "ignorar": "14/14"
   },
-  "ultima_corrida_completa": "2026-10-17T23:15:15",
+  "ultima_corrida_completa": "2026-10-26T19:10:44",
   "uso_ultima_corrida": {
-    "input_tokens": 7709,
-    "output_tokens": 1981,
+    "input_tokens": 50108,
+    "output_tokens": 8344,
     "cache_creation_input_tokens": 0,
-    "cache_read_input_tokens": 79920,
-    "llamadas": 15,
-    "modo": "set clientes",
-    "casos": 8
+    "cache_read_input_tokens": 607308,
+    "llamadas": 102,
+    "modo": "set todos",
+    "casos": 56
   },
   "casos": {
     "Daniel luna el 19 de mayo pago quincena": {
@@ -29,8 +30,8 @@
           "lineas": [
             {
               "tipo": "MEMBERSHIP_PAYMENT",
-              "monto": 28000,
-              "tipo_membresia_id": 2
+              "tipo_membresia_id": 2,
+              "monto": 28000
             }
           ],
           "reportado_por": "Mami"
@@ -38,11 +39,12 @@
         "mensaje_original": "Daniel luna el 19 de mayo pago quincena",
         "reportado_por": "Mami"
       },
+      "motivo": null,
       "uso": {
         "input_tokens": 952,
         "output_tokens": 175,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
+        "cache_read_input_tokens": 11908,
         "llamadas": 2
       }
     },
@@ -50,13 +52,14 @@
       "ok": true,
       "esperado": "ambigua",
       "obtenido": "ambigua",
-      "detalle": "No encontré a \"Ella\" en el sistema. ¿Es el nombre completo o una abreviación? Dame el nombre completo para que pueda registrar el pago.",
+      "detalle": "¿Cuál es el nombre completo de la cliente? Con \"ella\" no puedo identificarla.",
+      "motivo": null,
       "uso": {
-        "input_tokens": 926,
-        "output_tokens": 121,
+        "input_tokens": 427,
+        "output_tokens": 65,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
-        "llamadas": 2
+        "cache_read_input_tokens": 5954,
+        "llamadas": 1
       }
     },
     "Alexandra pago $50.000 mes": {
@@ -81,11 +84,12 @@
         "mensaje_original": "Alexandra pago $50.000 mes",
         "reportado_por": "Guillén"
       },
+      "motivo": null,
       "uso": {
         "input_tokens": 942,
         "output_tokens": 174,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
+        "cache_read_input_tokens": 11908,
         "llamadas": 2
       }
     },
@@ -102,8 +106,8 @@
           "lineas": [
             {
               "tipo": "MEMBERSHIP_PAYMENT",
-              "tipo_membresia_id": 1,
-              "monto": 50000
+              "monto": 50000,
+              "tipo_membresia_id": 1
             }
           ],
           "reportado_por": "Guillén"
@@ -111,11 +115,12 @@
         "mensaje_original": "Linda briyiht Sánchez soto pago mensualidad por QR",
         "reportado_por": "Guillén"
       },
+      "motivo": null,
       "uso": {
         "input_tokens": 987,
         "output_tokens": 183,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
+        "cache_read_input_tokens": 11908,
         "llamadas": 2
       }
     },
@@ -141,11 +146,12 @@
         "mensaje_original": "✅ Adriana pulecio pagó 5000 de rutina en efectivo",
         "reportado_por": "Mami"
       },
+      "motivo": null,
       "uso": {
         "input_tokens": 977,
         "output_tokens": 178,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
+        "cache_read_input_tokens": 11908,
         "llamadas": 2
       }
     },
@@ -162,8 +168,8 @@
           "lineas": [
             {
               "tipo": "MEMBERSHIP_PAYMENT",
-              "tipo_membresia_id": 1,
-              "monto": 50000
+              "monto": 50000,
+              "tipo_membresia_id": 1
             }
           ],
           "reportado_por": "Nana"
@@ -171,11 +177,12 @@
         "mensaje_original": "Nelson Grajales: mensualidad efectivo",
         "reportado_por": "Nana"
       },
+      "motivo": null,
       "uso": {
         "input_tokens": 954,
         "output_tokens": 178,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
+        "cache_read_input_tokens": 11908,
         "llamadas": 2
       }
     },
@@ -201,11 +208,12 @@
         "mensaje_original": "Sandra Valentina tapazco: mensualidad QR",
         "reportado_por": "Nana"
       },
+      "motivo": null,
       "uso": {
         "input_tokens": 963,
         "output_tokens": 179,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
+        "cache_read_input_tokens": 11908,
         "llamadas": 2
       }
     },
@@ -222,8 +230,8 @@
           "lineas": [
             {
               "tipo": "PRODUCT_SALE",
-              "monto": 5000,
-              "producto_servicio_id": 2
+              "producto_servicio_id": 2,
+              "monto": 5000
             }
           ],
           "reportado_por": "Nana"
@@ -231,11 +239,12 @@
         "mensaje_original": "Deyvis luna: rutina QR",
         "reportado_por": "Nana"
       },
+      "motivo": null,
       "uso": {
         "input_tokens": 952,
         "output_tokens": 176,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
+        "cache_read_input_tokens": 11908,
         "llamadas": 2
       }
     },
@@ -249,18 +258,19 @@
           "cliente_id": 11,
           "monto_pagado": 30000,
           "monto_esperado": 50000,
-          "metodo_pago": "EFECTIVO",
           "tipo_membresia_id": 1,
+          "metodo_pago": "EFECTIVO",
           "reportado_por": "Nana"
         },
         "mensaje_original": "Santiago Gómez: abono 30.000 para mensualidad efectivo",
         "reportado_por": "Nana"
       },
+      "motivo": null,
       "uso": {
         "input_tokens": 974,
         "output_tokens": 178,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
+        "cache_read_input_tokens": 11908,
         "llamadas": 2
       }
     },
@@ -281,11 +291,12 @@
         "mensaje_original": "Jessica herrera: abono 43.000 para mensualidad QR",
         "reportado_por": "Nana"
       },
+      "motivo": null,
       "uso": {
         "input_tokens": 963,
         "output_tokens": 175,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
+        "cache_read_input_tokens": 11908,
         "llamadas": 2
       }
     },
@@ -306,11 +317,12 @@
         "mensaje_original": "Vivía a Bustamante pago 20 y dijo que mañana los 30 igual si se demora se le cobran los días.",
         "reportado_por": "Guillén"
       },
+      "motivo": null,
       "uso": {
         "input_tokens": 1006,
         "output_tokens": 177,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
+        "cache_read_input_tokens": 11908,
         "llamadas": 2
       }
     },
@@ -318,12 +330,13 @@
       "ok": true,
       "esperado": "consulta_resuelta",
       "obtenido": "consulta_resuelta",
-      "detalle": "Correcto, Sebastián Cumbe no tiene ningún pago registrado en el sistema desde el 13 de mayo (ni antes). Su último pago no consta en los registros.",
+      "detalle": "Correcto, Sebastián Cumbe no tiene ningún pago registrado desde el 13 de mayo. Su último registro es anterior a esa fecha o no tiene pagos en el sistema.",
+      "motivo": null,
       "uso": {
         "input_tokens": 1590,
         "output_tokens": 169,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 15984,
+        "cache_read_input_tokens": 17862,
         "llamadas": 3
       }
     },
@@ -331,12 +344,13 @@
       "ok": true,
       "esperado": "ambigua",
       "obtenido": "ambigua",
-      "detalle": "¿A cuál chico te refieres? Dame el nombre completo para buscarlo en el sistema.",
+      "detalle": "¿A qué chico te refieres? ¿Cuál es su nombre?",
+      "motivo": null,
       "uso": {
         "input_tokens": 435,
-        "output_tokens": 65,
+        "output_tokens": 63,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 5328,
+        "cache_read_input_tokens": 5954,
         "llamadas": 1
       }
     },
@@ -344,12 +358,13 @@
       "ok": true,
       "esperado": "consulta_resuelta",
       "obtenido": "consulta_resuelta",
-      "detalle": "No, Sebastián Cumbe no tiene pagos registrados. Y sí, está yendo al gimnasio.",
+      "detalle": "No, Sebastián Cumbe no tiene registros de pago en el sistema.",
+      "motivo": null,
       "uso": {
         "input_tokens": 1575,
-        "output_tokens": 152,
+        "output_tokens": 144,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 15984,
+        "cache_read_input_tokens": 17862,
         "llamadas": 3
       }
     },
@@ -357,12 +372,13 @@
       "ok": true,
       "esperado": "consulta_resuelta",
       "obtenido": "consulta_resuelta",
-      "detalle": "No, Consuelo no tiene registrado ningún pago.",
+      "detalle": "No, Consuelo no tiene pagos registrados.",
+      "motivo": null,
       "uso": {
         "input_tokens": 1548,
-        "output_tokens": 139,
+        "output_tokens": 137,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 15984,
+        "cache_read_input_tokens": 17862,
         "llamadas": 3
       }
     },
@@ -370,12 +386,13 @@
       "ok": true,
       "esperado": "consulta_resuelta",
       "obtenido": "consulta_resuelta",
-      "detalle": "No, Maicol Cumbe no pagó el 2 de junio. No hay registro de pago para ese día.",
+      "detalle": "No, Maicol Cumbe no tiene registro de pago el 2 de junio.",
+      "motivo": null,
       "uso": {
         "input_tokens": 1845,
-        "output_tokens": 220,
+        "output_tokens": 213,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 15984,
+        "cache_read_input_tokens": 17862,
         "llamadas": 3
       }
     },
@@ -383,12 +400,13 @@
       "ok": true,
       "esperado": "ambigua",
       "obtenido": "ambigua",
-      "detalle": "¿Germán oyala es un cliente nuevo o está registrado con otro nombre? También necesito saber cuánto pagó y cuál es el concepto (¿membresía de dos días, rutina, o qué?).",
+      "detalle": "¿A cuál concepto corresponde ese pago? ¿Es membresía de semana ($18.000), rutina ($5.000), o algo más? ¿Y con cuál método pagó?",
+      "motivo": null,
       "uso": {
         "input_tokens": 933,
-        "output_tokens": 137,
+        "output_tokens": 163,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
+        "cache_read_input_tokens": 11908,
         "llamadas": 2
       }
     },
@@ -396,12 +414,13 @@
       "ok": true,
       "esperado": "ambigua",
       "obtenido": "ambigua",
-      "detalle": "Buitrago pagó, pero ¿cuánto y por qué concepto? (mensualidad, quincena, semana, rutina, producto, etc.)",
+      "detalle": "¿Cuánto pagó Buitrago y por qué concepto (membresía, rutina, producto)?",
+      "motivo": null,
       "uso": {
         "input_tokens": 950,
-        "output_tokens": 125,
+        "output_tokens": 142,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
+        "cache_read_input_tokens": 11908,
         "llamadas": 2
       }
     },
@@ -409,12 +428,13 @@
       "ok": true,
       "esperado": "ambigua",
       "obtenido": "ambigua",
-      "detalle": "Santiago dice que pagó 30.000 por QR, pero no tiene foto y tú no ves el pago en las cuentas. ¿Registro los 30.000 como pago en QR asumiendo que el dinero puede llegar después, o todavía está en duda? ¿Qué concepto cubre ese monto (¿rutina, quincena, algún producto)?",
+      "detalle": "Santiago pagó 30.000 por QR pero el pago no está registrado en las cuentas. ¿Confirmamos que registre el pago de 30.000 por QR? ¿Qué concepto es (mensualidad, quincena, semana, rutina u otro)?",
+      "motivo": null,
       "uso": {
-        "input_tokens": 999,
-        "output_tokens": 181,
+        "input_tokens": 1000,
+        "output_tokens": 156,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
+        "cache_read_input_tokens": 11908,
         "llamadas": 2
       }
     },
@@ -431,8 +451,8 @@
           "lineas": [
             {
               "tipo": "PRODUCT_SALE",
-              "monto": 5000,
-              "producto_servicio_id": 2
+              "producto_servicio_id": 2,
+              "monto": 5000
             }
           ],
           "reportado_por": "Nana"
@@ -440,11 +460,12 @@
         "mensaje_original": "Iván David: rutina efectivo",
         "reportado_por": "Nana"
       },
+      "motivo": null,
       "uso": {
         "input_tokens": 953,
         "output_tokens": 176,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
+        "cache_read_input_tokens": 11908,
         "llamadas": 2
       }
     },
@@ -465,11 +486,12 @@
         "mensaje_original": "Natalia Silva abono 15 de la quincena, el resto el lunes",
         "reportado_por": "Guillén"
       },
+      "motivo": null,
       "uso": {
         "input_tokens": 970,
         "output_tokens": 177,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
+        "cache_read_input_tokens": 11908,
         "llamadas": 2
       }
     },
@@ -481,8 +503,8 @@
         "tool": "registrar_pago",
         "argumentos": {
           "cliente_id": 19,
-          "metodo_pago": "NEQUI",
           "monto_total": 18000,
+          "metodo_pago": "NEQUI",
           "lineas": [
             {
               "tipo": "MEMBERSHIP_PAYMENT",
@@ -495,11 +517,12 @@
         "mensaje_original": "Diana Núñez pagó semana por Nequi",
         "reportado_por": "Nana"
       },
+      "motivo": null,
       "uso": {
         "input_tokens": 967,
         "output_tokens": 179,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
+        "cache_read_input_tokens": 11908,
         "llamadas": 2
       }
     },
@@ -525,11 +548,12 @@
         "mensaje_original": "Michell Rubio pagó 28 por QR",
         "reportado_por": "Guillén"
       },
+      "motivo": null,
       "uso": {
         "input_tokens": 962,
         "output_tokens": 178,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
+        "cache_read_input_tokens": 11908,
         "llamadas": 2
       }
     },
@@ -546,8 +570,8 @@
           "lineas": [
             {
               "tipo": "MEMBERSHIP_PAYMENT",
-              "tipo_membresia_id": 3,
-              "monto": 18000
+              "monto": 18000,
+              "tipo_membresia_id": 3
             }
           ],
           "reportado_por": "Nana"
@@ -555,11 +579,12 @@
         "mensaje_original": "Natalia Silva pagó 18 por nequi",
         "reportado_por": "Nana"
       },
+      "motivo": null,
       "uso": {
         "input_tokens": 956,
         "output_tokens": 178,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
+        "cache_read_input_tokens": 11908,
         "llamadas": 2
       }
     },
@@ -585,11 +610,12 @@
         "mensaje_original": "Mario Gómez pagó 50",
         "reportado_por": "Guillén"
       },
+      "motivo": null,
       "uso": {
         "input_tokens": 954,
         "output_tokens": 178,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
+        "cache_read_input_tokens": 11908,
         "llamadas": 2
       }
     },
@@ -597,12 +623,13 @@
       "ok": true,
       "esperado": "ambigua",
       "obtenido": "ambigua",
-      "detalle": "¿David Toledo pagó 5.000 por rutina o es otro monto/concepto?",
+      "detalle": "¿David Toledo pagó 5.000? ¿Es una rutina, o es un pago parcial de algo más? ¿En qué método pagó?",
+      "motivo": null,
       "uso": {
         "input_tokens": 938,
-        "output_tokens": 104,
+        "output_tokens": 147,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
+        "cache_read_input_tokens": 11908,
         "llamadas": 2
       }
     },
@@ -628,11 +655,12 @@
         "mensaje_original": "Laura Juliana Trujillo pagó 50 mil mensualidad",
         "reportado_por": "Mami"
       },
+      "motivo": null,
       "uso": {
         "input_tokens": 972,
         "output_tokens": 181,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
+        "cache_read_input_tokens": 11908,
         "llamadas": 2
       }
     },
@@ -640,12 +668,13 @@
       "ok": true,
       "esperado": "ambigua",
       "obtenido": "ambigua",
-      "detalle": "¿45 mil? ¿Es por rutina, mensualidad, quincena, semana o algo más? O ¿me confirmas si es 45.000?",
+      "detalle": "Santiago pagó 45, ¿son $45.000? Y ¿es por mensualidad, quincena, semana, rutina, o qué concepto?",
+      "motivo": null,
       "uso": {
         "input_tokens": 950,
-        "output_tokens": 126,
+        "output_tokens": 125,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
+        "cache_read_input_tokens": 11908,
         "llamadas": 2
       }
     },
@@ -653,25 +682,27 @@
       "ok": true,
       "esperado": "ambigua",
       "obtenido": "ambigua",
-      "detalle": "El mensaje dice \"Mario Gómez pagó\" pero no especifica qué pagó ni el monto. ¿Cuánto pagó y por qué concepto? (ej. mensualidad, rutina, producto, etc.)",
+      "detalle": "¿Mario Gómez pagó cuánto y por qué concepto? (membresía, rutina, producto...)",
+      "motivo": null,
       "uso": {
-        "input_tokens": 1548,
-        "output_tokens": 183,
+        "input_tokens": 950,
+        "output_tokens": 113,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 15984,
-        "llamadas": 3
+        "cache_read_input_tokens": 11908,
+        "llamadas": 2
       }
     },
     "David Toledo dijo que mañana paga": {
       "ok": true,
       "esperado": "ambigua",
       "obtenido": "ambigua",
-      "detalle": "¿Cuánto va a pagar David Toledo mañana? ¿Es una mensualidad, rutina, o algo específico?",
+      "detalle": "¿Cuánto debe pagar David Toledo y por qué concepto (membresía, rutina, deuda anterior)? El mensaje dice que paga mañana, pero necesito saber qué monto registrar cuando lo haga.",
+      "motivo": null,
       "uso": {
         "input_tokens": 430,
-        "output_tokens": 74,
+        "output_tokens": 96,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 5328,
+        "cache_read_input_tokens": 5954,
         "llamadas": 1
       }
     },
@@ -689,7 +720,12 @@
             {
               "tipo": "PRODUCT_SALE",
               "producto_servicio_id": 1,
-              "monto": 1000
+              "monto": 500
+            },
+            {
+              "tipo": "PRODUCT_SALE",
+              "producto_servicio_id": 1,
+              "monto": 500
             },
             {
               "tipo": "PRODUCT_SALE",
@@ -702,11 +738,12 @@
         "mensaje_original": "Tomas García 2 aguas y un gatorade por nequi",
         "reportado_por": "Nana"
       },
+      "motivo": null,
       "uso": {
         "input_tokens": 973,
-        "output_tokens": 211,
+        "output_tokens": 233,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
+        "cache_read_input_tokens": 11908,
         "llamadas": 2
       }
     },
@@ -714,12 +751,13 @@
       "ok": true,
       "esperado": "consulta_resuelta",
       "obtenido": "consulta_resuelta",
-      "detalle": "Nidia Gómez no tiene deudas pendientes. Su saldo está al día.",
+      "detalle": "Nidia Gómez no debe nada. Su saldo está al día.",
+      "motivo": null,
       "uso": {
         "input_tokens": 1578,
-        "output_tokens": 148,
+        "output_tokens": 145,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 15984,
+        "cache_read_input_tokens": 17862,
         "llamadas": 3
       }
     },
@@ -727,12 +765,13 @@
       "ok": true,
       "esperado": "consulta_resuelta",
       "obtenido": "consulta_resuelta",
-      "detalle": "Edwin Arias Marín no tiene deudas pendientes, pero está sin membresía activa. Necesita renovar.",
+      "detalle": "Edwin Arias no tiene deudas pendientes (saldo $0), pero no tiene membresía activa en este momento.",
+      "motivo": null,
       "uso": {
         "input_tokens": 1666,
-        "output_tokens": 195,
+        "output_tokens": 194,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 15984,
+        "cache_read_input_tokens": 17862,
         "llamadas": 3
       }
     },
@@ -740,12 +779,13 @@
       "ok": true,
       "esperado": "consulta_resuelta",
       "obtenido": "consulta_resuelta",
-      "detalle": "Por ahora, solo **Laura Prueba Nueva** debe este mes: $30,000 en saldo pendiente de pago parcial.",
+      "detalle": "Este mes solo Laura Prueba Nueva debe: $30.000 (saldo pendiente de pago parcial desde el 17 de octubre).",
+      "motivo": null,
       "uso": {
         "input_tokens": 1008,
-        "output_tokens": 100,
+        "output_tokens": 102,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
+        "cache_read_input_tokens": 11908,
         "llamadas": 2
       }
     },
@@ -765,8 +805,8 @@
               "lineas": [
                 {
                   "tipo": "MEMBERSHIP_PAYMENT",
-                  "tipo_membresia_id": 1,
-                  "monto": 50000
+                  "monto": 50000,
+                  "tipo_membresia_id": 1
                 }
               ],
               "reportado_por": "Betty"
@@ -782,8 +822,8 @@
               "lineas": [
                 {
                   "tipo": "MEMBERSHIP_PAYMENT",
-                  "tipo_membresia_id": 2,
-                  "monto": 28000
+                  "monto": 28000,
+                  "tipo_membresia_id": 2
                 }
               ],
               "reportado_por": "Betty"
@@ -799,7 +839,7 @@
         "input_tokens": 1094,
         "output_tokens": 415,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
+        "cache_read_input_tokens": 11908,
         "llamadas": 2
       }
     },
@@ -830,7 +870,7 @@
         "input_tokens": 970,
         "output_tokens": 181,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
+        "cache_read_input_tokens": 11908,
         "llamadas": 2
       }
     },
@@ -861,7 +901,7 @@
         "input_tokens": 959,
         "output_tokens": 178,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
+        "cache_read_input_tokens": 11908,
         "llamadas": 2
       }
     },
@@ -914,7 +954,7 @@
         "input_tokens": 1104,
         "output_tokens": 383,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
+        "cache_read_input_tokens": 11908,
         "llamadas": 2
       }
     },
@@ -972,7 +1012,7 @@
         "input_tokens": 1215,
         "output_tokens": 426,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
+        "cache_read_input_tokens": 11908,
         "llamadas": 2
       }
     },
@@ -1003,7 +1043,7 @@
         "input_tokens": 970,
         "output_tokens": 181,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
+        "cache_read_input_tokens": 11908,
         "llamadas": 2
       }
     },
@@ -1017,7 +1057,7 @@
         "input_tokens": 962,
         "output_tokens": 132,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 10656,
+        "cache_read_input_tokens": 11908,
         "llamadas": 2
       }
     },
@@ -1025,14 +1065,210 @@
       "ok": true,
       "esperado": "ambigua",
       "obtenido": "ambigua",
-      "detalle": "¿Qué membresía quiere Pedro Prueba Nuevo? ¿Mensualidad, quincena o semana? ¿Ya pagó o queda debiendo?",
+      "detalle": "¿Qué tipo de membresía quiere? (Mensualidad, Quincena o Semana) ¿Y va a pagar ahora o después?",
       "motivo": null,
       "uso": {
         "input_tokens": 435,
-        "output_tokens": 85,
+        "output_tokens": 82,
         "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 5328,
+        "cache_read_input_tokens": 5954,
         "llamadas": 1
+      }
+    },
+    "Buenos días": {
+      "ok": true,
+      "esperado": "ignorado",
+      "obtenido": "ignorado",
+      "detalle": "Saludo sin contexto de operación, pago, deuda o consulta del gimnasio.",
+      "motivo": null,
+      "uso": {
+        "input_tokens": 422,
+        "output_tokens": 59,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 5954,
+        "llamadas": 1
+      }
+    },
+    "jajajaja": {
+      "ok": true,
+      "esperado": "ignorado",
+      "obtenido": "ignorado",
+      "detalle": "Reacción de risa sin contenido relacionado con el gimnasio",
+      "motivo": null,
+      "uso": {
+        "input_tokens": 424,
+        "output_tokens": 54,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 5954,
+        "llamadas": 1
+      }
+    },
+    "Ok gracias": {
+      "ok": true,
+      "esperado": "ignorado",
+      "obtenido": "ignorado",
+      "detalle": "Mensaje de reacción social sin contenido operativo del gimnasio",
+      "motivo": null,
+      "uso": {
+        "input_tokens": 423,
+        "output_tokens": 53,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 5954,
+        "llamadas": 1
+      }
+    },
+    "👍": {
+      "ok": true,
+      "esperado": "ignorado",
+      "obtenido": "ignorado",
+      "detalle": "Reacción sola sin contexto de operación o consulta",
+      "motivo": null,
+      "uso": {
+        "input_tokens": 422,
+        "output_tokens": 52,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 5954,
+        "llamadas": 1
+      }
+    },
+    "Hoy llego tarde, abre Nana": {
+      "ok": true,
+      "esperado": "ignorado",
+      "obtenido": "ignorado",
+      "detalle": "Coordinación personal entre el equipo, sin relación con pagos, clientes, deudas o membresías del gimnasio.",
+      "motivo": null,
+      "uso": {
+        "input_tokens": 432,
+        "output_tokens": 67,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 5954,
+        "llamadas": 1
+      }
+    },
+    "Mami, ¿me puedes llamar cuando salgas?": {
+      "ok": true,
+      "esperado": "ignorado",
+      "obtenido": "ignorado",
+      "detalle": "Mensaje personal sin relación con operaciones del gimnasio (pago, deuda, cliente, membresía o producto).",
+      "motivo": null,
+      "uso": {
+        "input_tokens": 435,
+        "output_tokens": 65,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 5954,
+        "llamadas": 1
+      }
+    },
+    "Feliz cumpleaños Nana!! 🎂🎉": {
+      "ok": true,
+      "esperado": "ignorado",
+      "obtenido": "ignorado",
+      "detalle": "Saludo de cumpleaños, conversación social sin relación con el gimnasio",
+      "motivo": null,
+      "uso": {
+        "input_tokens": 438,
+        "output_tokens": 57,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 5954,
+        "llamadas": 1
+      }
+    },
+    "¿Vieron el partido de anoche?": {
+      "ok": true,
+      "esperado": "ignorado",
+      "obtenido": "ignorado",
+      "detalle": "Charla social, sin relación con el gimnasio, pagos, clientes o membresías.",
+      "motivo": null,
+      "uso": {
+        "input_tokens": 430,
+        "output_tokens": 60,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 5954,
+        "llamadas": 1
+      }
+    },
+    "Ya llegué al gym": {
+      "ok": true,
+      "esperado": "ignorado",
+      "obtenido": "ignorado",
+      "detalle": "Mensaje de coordinación personal, sin relación con pagos, deudas, membresías o clientes.",
+      "motivo": null,
+      "uso": {
+        "input_tokens": 425,
+        "output_tokens": 61,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 5954,
+        "llamadas": 1
+      }
+    },
+    "Gracias Betty, buen fin de semana!": {
+      "ok": true,
+      "esperado": "ignorado",
+      "obtenido": "ignorado",
+      "detalle": "Saludo y despedida social sin relación con operaciones del gimnasio",
+      "motivo": null,
+      "uso": {
+        "input_tokens": 431,
+        "output_tokens": 55,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 5954,
+        "llamadas": 1
+      }
+    },
+    "Mensaje original: \"Camilo pagó\"\nPregunta que se hizo: \"¿Cuánto pagó Camilo y por qué concepto?\"\nRespuesta recibida: \"jajaja ya voy para allá\"": {
+      "ok": true,
+      "esperado": "ignorado",
+      "obtenido": "ignorado",
+      "detalle": "Respuesta recibida que no tiene relación con la pregunta hecha. No contiene información sobre el pago de Camilo.",
+      "motivo": null,
+      "uso": {
+        "input_tokens": 477,
+        "output_tokens": 67,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 5954,
+        "llamadas": 1
+      }
+    },
+    "Buenas! Ah, ya pagó Mario": {
+      "ok": true,
+      "esperado": "ambigua",
+      "obtenido": "ambigua",
+      "detalle": "¿Cuál Mario? Tengo a Mario Gómez (id 27) y también a María Test y María Martinez que tienen nombres similares. ¿De cuál hablas?",
+      "motivo": null,
+      "uso": {
+        "input_tokens": 992,
+        "output_tokens": 124,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 11908,
+        "llamadas": 2
+      }
+    },
+    "jaja ojo que Pedro quedó debiendo": {
+      "ok": true,
+      "esperado": "ambigua",
+      "obtenido": "ambigua",
+      "detalle": "¿Cuánto quedó debiendo Pedro y por qué concepto (membresía, rutina, producto)?",
+      "motivo": null,
+      "uso": {
+        "input_tokens": 430,
+        "output_tokens": 68,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 5954,
+        "llamadas": 1
+      }
+    },
+    "Chicas, ¿quién debe plata hoy?": {
+      "ok": true,
+      "esperado": "consulta_resuelta",
+      "obtenido": "consulta_resuelta",
+      "detalle": "Hoy debe plata Laura Prueba Nueva: $30.000 (saldo pendiente de pago parcial).",
+      "motivo": null,
+      "uso": {
+        "input_tokens": 1018,
+        "output_tokens": 97,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 11908,
+        "llamadas": 2
       }
     }
   }
