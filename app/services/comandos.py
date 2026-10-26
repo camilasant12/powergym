@@ -1,6 +1,7 @@
 # app/services/comandos.py
 from enum import Enum
-from app.services.reportes import get_cierre_diario
+from app.services.reportes import generar_reporte_dia, get_cierre_diario
+from app.services.aclaraciones import formatear_resumen_diario, get_aclaraciones_pendientes_del_dia
 from app.services.deudas import listar_clientes_con_deudas
 from app.services.pagos import get_pagos_pendientes_aclaracion
 from app.services.membresias import obtener_membresias_por_vencer
@@ -10,6 +11,7 @@ class ComandoConocido(str, Enum):
     DEUDORES = "deudores"
     PENDIENTES = "pendientes"
     VENCIMIENTOS = "vencimientos"
+    REPORTE = "reporte"
 
 
 COMANDOS_MAP: dict[str, ComandoConocido] = {
@@ -20,6 +22,12 @@ COMANDOS_MAP: dict[str, ComandoConocido] = {
     "quien debe": ComandoConocido.DEUDORES,
     "quién debe": ComandoConocido.DEUDORES,
     "pendientes": ComandoConocido.PENDIENTES,
+    "dudas": ComandoConocido.PENDIENTES,
+    "reporte": ComandoConocido.REPORTE,
+    "reporte del dia": ComandoConocido.REPORTE,
+    "reporte del día": ComandoConocido.REPORTE,
+    "resumen del dia": ComandoConocido.REPORTE,
+    "resumen del día": ComandoConocido.REPORTE,
     "vencimientos": ComandoConocido.VENCIMIENTOS,
     "a quien se le vence": ComandoConocido.VENCIMIENTOS,
     "a quién se le vence": ComandoConocido.VENCIMIENTOS,
@@ -49,10 +57,15 @@ def ejecutar_comando(db, comando: ComandoConocido) -> str:
         return "\n".join(f"- {d['cliente_nombre']}: ${d['total_debe']}" for d in deudores)
 
     elif comando == ComandoConocido.PENDIENTES:
-        pendientes = get_pagos_pendientes_aclaracion(db=db)
-        if not pendientes:
-            return "No hay pagos pendientes de aclarar."
-        return f"Hay {len(pendientes)} pagos pendientes de aclarar."
+        texto = formatear_resumen_diario(get_aclaraciones_pendientes_del_dia(db))
+        pagos_sin_cuadrar = get_pagos_pendientes_aclaracion(db=db)
+        if pagos_sin_cuadrar:
+            texto += (f"\nAdemás hay {len(pagos_sin_cuadrar)} pagos cuyo monto no cuadra con "
+                      "sus líneas: revísalos en el dashboard.")
+        return texto
+
+    elif comando == ComandoConocido.REPORTE:
+        return generar_reporte_dia(db)
 
     elif comando == ComandoConocido.VENCIMIENTOS:
         vencimientos = obtener_membresias_por_vencer(db=db)

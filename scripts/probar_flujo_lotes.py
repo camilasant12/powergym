@@ -236,7 +236,7 @@ def prueba_6():
           f"no quedó la aclaración de Mario: {acl and (acl.mensaje_original, acl.pregunta_generada)}")
     print(f"    aclaración guardada: {acl.mensaje_original!r} -> {acl.pregunta_generada!r}")
 
-    enviar(tel, "50 mil en efectivo")
+    enviar(tel, f"D{acl.id} 50 mil en efectivo")  # las dudas se responden por su número, no por "el siguiente mensaje"
     p = accion_pendiente(tel)
     check(p is not None, "tras responder la aclaración no quedó ninguna acción para confirmar")
     for a in acciones_de(p):

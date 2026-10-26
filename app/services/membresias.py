@@ -44,7 +44,7 @@ def activar_membresia(
 
     ultima_membresia = (
         db.query(Membresia)
-        .filter(Membresia.cliente_id == cliente_id)
+        .filter(Membresia.cliente_id == cliente_id, Membresia.estado != EstadoMembresia.CANCELADA)
         .order_by(Membresia.fecha_fin.desc())
         .first()
     )
@@ -79,7 +79,7 @@ def activar_membresia(
 def get_membresia_estado(db: Session, cliente_id: int) -> dict:
     ultima_membresia = (
         db.query(Membresia)
-        .filter(Membresia.cliente_id == cliente_id)
+        .filter(Membresia.cliente_id == cliente_id, Membresia.estado != EstadoMembresia.CANCELADA)
         .order_by(Membresia.fecha_fin.desc())
         .first()
     )
@@ -127,6 +127,7 @@ def obtener_membresias_por_vencer(
             Membresia.cliente_id,
             func.max(Membresia.fecha_fin).label("ultima_fecha_fin"),
         )
+        .filter(Membresia.estado != EstadoMembresia.CANCELADA)
         .group_by(Membresia.cliente_id)
         .subquery()
     )
@@ -141,6 +142,7 @@ def obtener_membresias_por_vencer(
             ),
         )
         .filter(
+            Membresia.estado != EstadoMembresia.CANCELADA,
             Membresia.fecha_fin >= as_of,
             Membresia.fecha_fin <= fecha_limite,
         )
@@ -183,7 +185,11 @@ def corregir_inicio_membresia(
     if nueva_fecha_inicio > fechas.hoy():
         raise ValueError("La nueva fecha de inicio no puede ser futura")
 
-    membresias = db.query(Membresia).filter(Membresia.pago_id == pago_id).all()
+    membresias = (
+        db.query(Membresia)
+        .filter(Membresia.pago_id == pago_id, Membresia.estado != EstadoMembresia.CANCELADA)
+        .all()
+    )
     if not membresias:
         raise ValueError(f"El pago {pago_id} no generó ninguna membresía")
     if len(membresias) > 1:
@@ -193,7 +199,7 @@ def corregir_inicio_membresia(
     posterior = (
         db.query(Membresia)
         .filter(Membresia.cliente_id == m.cliente_id, Membresia.id != m.id,
-                Membresia.fecha_fin > m.fecha_fin)
+                Membresia.estado != EstadoMembresia.CANCELADA, Membresia.fecha_fin > m.fecha_fin)
         .first()
     )
     if posterior is not None:
@@ -203,7 +209,8 @@ def corregir_inicio_membresia(
     # antes de que esa termine (se solaparían)
     previa = (
         db.query(Membresia)
-        .filter(Membresia.cliente_id == m.cliente_id, Membresia.id != m.id)
+        .filter(Membresia.cliente_id == m.cliente_id, Membresia.id != m.id,
+                Membresia.estado != EstadoMembresia.CANCELADA)
         .order_by(Membresia.fecha_fin.desc())
         .first()
     )

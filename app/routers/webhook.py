@@ -9,10 +9,13 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.services.comandos import detectar_comando, ejecutar_comando
 from app.services.mensajes import guardar_mensaje_raw, mensaje_ya_procesado
-from app.services.confirmaciones import hay_accion_pendiente, procesar_respuesta_confirmacion
-from app.services.agente import manejar_resultado_agente, procesar_mensaje_con_agente, procesar_respuesta_aclaracion
-from app.services.aclaraciones import hay_aclaracion_pendiente, resolver_aclaracion
-from app.services.whatsapp import nombre_del_equipo, numero_autorizado, obtener_numeros_autorizados
+from app.services.confirmaciones import hay_accion_pendiente, procesar_respuesta_confirmacion, procesar_confirmacion_admin
+from app.services.agente import manejar_resultado_agente, procesar_mensaje_con_agente, resolver_duda
+from app.services.aclaraciones import detectar_respuesta_duda
+from app.services.anulaciones import detectar_anulacion, manejar_anulacion
+from app.services.whatsapp import (
+    es_admin, nombre_del_equipo, numero_autorizado, obtener_numeros_autorizados,
+)
 
 router = APIRouter(
     prefix="/webhook",
@@ -112,21 +115,15 @@ async def recibir_mensaje(
             # en pagos, deudas y eventos queda el nombre (Guillén, Betty, Nana), no el número
             reportado_por = nombre_del_equipo(telefono)
 
-            # 1. ¿Hay una aclaración esperando respuesta? -- máxima prioridad,
-            #    porque el mensaje que llega probablemente responde a eso.
-            aclaracion_pendiente = hay_aclaracion_pendiente(db, telefono)
-            if aclaracion_pendiente is not None:
-                resultado_agente = procesar_respuesta_aclaracion(
-                    db, aclaracion_pendiente, contenido, reportado_por=reportado_por
+            # 1. ¿Es la respuesta a una duda? ("D12 50 mil mensualidad") -- se responde por número,
+            #    nunca "el siguiente mensaje de esa persona": en un grupo eso se confundiría con charla.
+            respuesta_duda = detectar_respuesta_duda(contenido)
+            if respuesta_duda is not None:
+                id_duda, texto_respuesta = respuesta_duda
+                resultado_final = resolver_duda(
+                    db, id_duda, texto_respuesta, telefono=telefono, reportado_por=reportado_por
                 )
-                # Si el agente dice que el mensaje no tenía nada que ver (charla en el grupo),
-                # la aclaración sigue pendiente: la respuesta de verdad todavía no llegó.
-                if resultado_agente["tipo"] != "ignorado":
-                    resolver_aclaracion(db, aclaracion_pendiente.id, respuesta=contenido)
-                resultado_final = manejar_resultado_agente(
-                    db, resultado_agente, telefono=telefono, contenido=contenido, reportado_por=reportado_por
-                )
-                print(f"ACLARACIÓN PROCESADA: {resultado_final}")
+                print(f"RESPUESTA A DUDA D{id_duda}: {resultado_final}")
                 return _con_respuesta(resultado_final)
 
             # 2. ¿Hay una acción esperando confirmación (sí/no)?
@@ -141,7 +138,33 @@ async def recibir_mensaje(
                 elif resultado_confirmacion["tipo"] == "rechazada":
                     print("ACCIÓN RECHAZADA POR EL USUARIO")
                     return {"status": "accion_rechazada", "respuesta": "Listo, no registré nada."}
+                elif resultado_confirmacion["tipo"] == "error":
+                    return {"status": "error_registro", "respuesta": resultado_confirmacion["mensaje_bot"]}
                 # si es "no_es_respuesta", cae al flujo normal de abajo (no hacemos return)
+
+            # 2b. Sin acción propia pendiente, pero escribe el admin: puede confirmar o cancelar
+            #     lo que reportó otra persona (ver procesar_confirmacion_admin para las salvaguardas).
+            elif es_admin(telefono):
+                admin = procesar_confirmacion_admin(db, telefono, contenido)
+                quien = nombre_del_equipo(telefono)
+                if admin["tipo"] == "ejecutada":
+                    print(f"ACCIÓN DE OTRO CONFIRMADA POR ADMIN ({quien})")
+                    base = admin.get("mensaje_bot") or "✅ Registrado."
+                    return {"status": "accion_ejecutada", "respuesta": f"{base} (confirmado por {quien})"}
+                elif admin["tipo"] == "rechazada":
+                    print(f"ACCIÓN DE OTRO CANCELADA POR ADMIN ({quien})")
+                    return {"status": "accion_rechazada", "respuesta": f"Listo, no registré nada (cancelado por {quien})."}
+                elif admin["tipo"] == "varias_pendientes":
+                    return {"status": "varias_pendientes", "respuesta": admin["mensaje_bot"]}
+                elif admin["tipo"] == "error":
+                    return {"status": "error_registro", "respuesta": admin["mensaje_bot"]}
+
+            # 2c. Anular un pago ("anular P45"): lo puede hacer un admin o quien lo reportó
+            id_pago = detectar_anulacion(contenido)
+            if id_pago is not None:
+                resultado_final = manejar_anulacion(db, id_pago, telefono)
+                print(f"ANULACIÓN: {resultado_final}")
+                return _con_respuesta(resultado_final)
 
             # 3. Comando fijo (cierre, deudores, etc.) -- solo si no hay nada pendiente
             comando = detectar_comando(contenido)

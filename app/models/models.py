@@ -37,6 +37,7 @@ class EstadoPago(str, enum.Enum):
     CONFIRMADO = "CONFIRMADO"
     PENDIENTE_ACLARACION = "PENDIENTE_ACLARACION"
     RECHAZADO = "RECHAZADO"
+    ANULADO = "ANULADO"  # el pago se registró por error: no se borra, deja de contar (ver anulaciones.py)
 
 
 class TipoPago(str, enum.Enum):
@@ -46,6 +47,7 @@ class TipoPago(str, enum.Enum):
 class EstadoDeuda(str, enum.Enum):
     PENDIENTE = "PENDIENTE"
     PAGADA = "PAGADA"
+    ANULADA = "ANULADA"  # nació de un pago parcial que luego se anuló
 
 class Cliente(Base):
     __tablename__ = "clientes"

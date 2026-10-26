@@ -395,6 +395,6 @@ def formatear_confirmacion_lote(db: Session, acciones: list[dict], dudas: list[d
     lineas = [f"{i}) {describir_accion(a['tool'], a['argumentos'], db)}" for i, a in enumerate(acciones, 1)]
     texto = f"Entendí {n} {'operación' if n == 1 else 'operaciones'}:\n" + "\n".join(lineas)
     if dudas:
-        texto += "\n\nQuedan por aclarar (te pregunto después de confirmar):\n"
+        texto += "\n\nQuedan como dudas para el reporte de la noche:\n"
         texto += "\n".join(f"- {d['pregunta']}" for d in dudas)
     return texto + f"\n\n¿Confirmas {'esta' if n == 1 else 'las ' + str(n)}? (sí/no)"

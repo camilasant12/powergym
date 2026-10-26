@@ -29,3 +29,13 @@ def obtener_equipo() -> dict[str, str]:
 def nombre_del_equipo(telefono: str) -> str:
     """El nombre de quien envió el mensaje; si el número no está configurado, el número."""
     return obtener_equipo().get(telefono, telefono)
+
+
+def es_admin(numero: str) -> bool:
+    """
+    Números que pueden confirmar o cancelar lo que reportó otra persona
+    (WHATSAPP_ADMINS=573002222222 en el .env, separados por coma).
+    Sin la variable nadie tiene ese poder: cada quien confirma solo lo suyo.
+    """
+    admins = {n.strip() for n in os.getenv("WHATSAPP_ADMINS", "").split(",") if n.strip()}
+    return numero in admins

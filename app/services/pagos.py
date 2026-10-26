@@ -166,7 +166,8 @@ def registrar_pago_parcial(
         concepto="Saldo pendiente de pago parcial", 
         reportado_por=reportado_por,
         mensaje_original=mensaje_original, 
-        commit=False
+        commit=False,
+        pago_id=pago.id,
     )
 
     db.commit()                      # un solo commit: pago + membresía + deuda, o nada
@@ -176,8 +177,9 @@ def registrar_pago_parcial(
 
 def get_pagos_cliente(db: Session, cliente_id: int, fecha: date | None = None) -> list[dict]:
     """Pagos registrados de un cliente, del más reciente al más antiguo.
-    Con fecha, solo los de ese día."""
-    query = db.query(Pago).filter(Pago.cliente_id == cliente_id)
+    Con fecha, solo los de ese día. Los anulados no se listan: para el agente, un pago
+    anulado es como si nunca hubiera pasado (si no, respondería "sí pagó")."""
+    query = db.query(Pago).filter(Pago.cliente_id == cliente_id, Pago.estado != EstadoPago.ANULADO)
     if fecha is not None:
         inicio, inicio_siguiente = fechas.limites_del_dia(fecha)
         query = query.filter(Pago.timestamp >= inicio, Pago.timestamp < inicio_siguiente)

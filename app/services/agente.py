@@ -8,13 +8,13 @@ from app.services.agente_tools import (
     TOOLS, TOOLS_ESCRITURA, ejecutar_tool, formatear_confirmacion, formatear_confirmacion_lote,
     validar_montos_contra_catalogo,
 )
-from app.services.aclaraciones import guardar_aclaracion, unir_preguntas    
+from app.services.aclaraciones import guardar_dudas, resolver_aclaracion, unir_preguntas
 from rapidfuzz import fuzz
 
-from app.models.models import Cliente
+from app.models.models import AccionPendiente, Aclaracion, Cliente, EstadoAccionPendiente, EstadoAclaracion
 from app.services.catalogo import obtener_catalogo_para_prompt
 from app.services.clientes import normalizar_nombre
-from app.services.confirmaciones import guardar_accion_pendiente
+from app.services.confirmaciones import confirmar_acciones, guardar_accion_pendiente, procesar_respuesta_confirmacion
 
 client = Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
 
@@ -329,12 +329,13 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
             # un fallback defensivo, no el camino esperado
             if debug:
                 print(">>> ambigua (sin tool call, caso inesperado)\n")
-            return {"tipo": "ambigua", "contenido": " ".join(texto_respuesta) or "No pude interpretar el mensaje.", "uso": uso}
+            return {"tipo": "ambigua", "inmediata": True, "uso": uso,
+                    "contenido": " ".join(texto_respuesta) or "No pude interpretar el mensaje."}
 
         # 0. Si se cortó por límite de tokens, un tool_use puede venir incompleto:
         #    no ejecutamos nada a medias.
         if response.stop_reason == "max_tokens":
-            return {"tipo": "ambigua", "uso": uso,
+            return {"tipo": "ambigua", "inmediata": True, "uso": uso,
                     "contenido": "El mensaje trae demasiadas operaciones para procesarlas juntas. ¿Puedes enviarlo en partes?"}
 
         dudas_modelo = [
@@ -365,7 +366,7 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
             dudas += olvidados
 
             if not acciones:
-                return {"tipo": "ambigua", "contenido": unir_preguntas(dudas), "uso": uso}
+                return {"tipo": "ambigua", "contenido": unir_preguntas(dudas), "dudas": dudas, "uso": uso}
 
             if len(acciones) == 1 and not dudas:   # el caso de siempre: una sola operación
                 return {"tipo": "accion_pendiente_confirmacion", "uso": uso, "contenido": {
@@ -385,7 +386,7 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
 
         # 3. CIERRE por ambigüedad: una o varias dudas juntas en una sola pregunta
         if dudas_modelo:
-            return {"tipo": "ambigua", "contenido": unir_preguntas(dudas_modelo), "uso": uso}
+            return {"tipo": "ambigua", "contenido": unir_preguntas(dudas_modelo), "dudas": dudas_modelo, "uso": uso}
 
         # 3b. CIERRE por mensaje sin relevancia. Va DESPUÉS de todo lo demás a propósito:
         #     si en el mismo turno viene una escritura, una consulta o una duda, eso gana;
@@ -415,7 +416,8 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
 
     if debug:
         print(">>> ambigua (se agotaron los turnos)\n")
-    return {"tipo": "ambigua", "contenido": "No logré completar la interpretación de este mensaje.", "uso": uso}
+    return {"tipo": "ambigua", "inmediata": True, "uso": uso,
+            "contenido": "No logré completar la interpretación de este mensaje."}
 
 
 def procesar_respuesta_aclaracion(db: Session, aclaracion, respuesta_texto: str, reportado_por: str) -> dict:
@@ -433,44 +435,107 @@ def procesar_respuesta_aclaracion(db: Session, aclaracion, respuesta_texto: str,
     return resultado
 
 
+def _registrar_directo(db: Session, accion: AccionPendiente) -> dict:
+    """
+    CONFIRMAR_ACCIONES=false: se ejecuta la acción sin pedir sí/no. Pasa por la misma ruta
+    que un "sí" (así los lotes se comportan igual) y el bot NO escribe nada en el grupo:
+    queda en el reporte del día. Los errores sí se avisan; un fallo silencioso sería un
+    pago que nadie sabe que no quedó.
+    """
+    accion_id = accion.id
+    try:
+        r = procesar_respuesta_confirmacion(db, accion.telefono, "sí", accion=accion)
+    except Exception as e:
+        db.rollback()
+        pendiente = db.get(AccionPendiente, accion_id)
+        pendiente.estado = EstadoAccionPendiente.EXPIRADA   # que un "ok" posterior no la reviva
+        db.commit()
+        return {"status": "error_registro", "mensaje_bot": (
+            f"⚠️ No pude registrar eso ({e}). El mensaje quedó guardado; repórtalo de nuevo o corrígelo en el dashboard.")}
+    if r["tipo"] == "error":
+        return {"status": "error_registro", "mensaje_bot": r["mensaje_bot"]}
+    resultado = {"status": "accion_ejecutada", "resultado": r["resultado"]}
+    if r.get("fallidas"):   # lote con operaciones que fallaron: eso sí se avisa
+        resultado["mensaje_bot"] = r["mensaje_bot"]
+    return resultado
+
+
 def manejar_resultado_agente(db: Session, resultado_agente: dict, telefono: str,
                                contenido: str, reportado_por: str) -> dict:
     """
-    Toma el resultado de procesar_mensaje_con_agente() o procesar_respuesta_aclaracion()
-    y decide qué hacer según su tipo: guardar acción pendiente, guardar nueva
-    aclaración, o devolver la consulta ya resuelta. Centraliza esta lógica para
-    no duplicarla entre el flujo de mensaje nuevo y el flujo de respuesta a
-    aclaración -- ambos terminan aquí.
+    Toma el resultado de procesar_mensaje_con_agente() y decide qué hacer según su tipo.
+    Lo que devuelva con "mensaje_bot" es lo que el bot escribe en el grupo; sin esa clave, calla.
+      - acción / lote: se guarda como pendiente y se pide sí/no, o (CONFIRMAR_ACCIONES=false)
+        se registra directo y en silencio.
+      - consulta: se responde al momento.
+      - ambigua: NO se pregunta en el grupo. Cada duda se guarda con su número (D12) y sale en
+        el reporte del día; se responde con "D12 <respuesta>" (ver resolver_duda).
+      - ignorado: silencio.
     """
-    if resultado_agente["tipo"] == "accion_pendiente_confirmacion":
+    tipo = resultado_agente["tipo"]
+
+    if tipo in ("accion_pendiente_confirmacion", "lote_pendiente_confirmacion"):
         datos = resultado_agente["contenido"]
-        guardar_accion_pendiente(
-            db, telefono=telefono, tool=datos["tool"], argumentos=datos["argumentos"],
+        if tipo == "accion_pendiente_confirmacion":
+            tool, argumentos = datos["tool"], datos["argumentos"]
+        else:
+            tool, argumentos = "lote", {"acciones": datos["acciones"], "dudas": datos["dudas"]}
+        accion = guardar_accion_pendiente(
+            db, telefono=telefono, tool=tool, argumentos=argumentos,
             mensaje_original=datos["mensaje_original"], reportado_por=datos["reportado_por"],
         )
-        mensaje_confirmacion = formatear_confirmacion(datos["tool"], datos["argumentos"], db=db)
-        return {"status": "esperando_confirmacion", "mensaje_bot": mensaje_confirmacion}
+        if not confirmar_acciones():
+            return _registrar_directo(db, accion)
+        if tipo == "accion_pendiente_confirmacion":
+            mensaje = formatear_confirmacion(tool, argumentos, db=db)
+        else:
+            mensaje = formatear_confirmacion_lote(db, datos["acciones"], datos["dudas"])
+        return {"status": "esperando_confirmacion", "mensaje_bot": mensaje}
 
-    elif resultado_agente["tipo"] == "consulta_resuelta":
+    if tipo == "consulta_resuelta":
         return {"status": "consulta_resuelta", "resultado": resultado_agente["contenido"]}
 
-    elif resultado_agente["tipo"] == "ignorado":
-        # sin "mensaje_bot": el webhook devuelve respuesta=None y el gateway no escribe nada
+    if tipo == "ignorado":
         return {"status": "ignorado", "motivo": resultado_agente["contenido"]}
 
-    elif resultado_agente["tipo"] == "lote_pendiente_confirmacion":
-        datos = resultado_agente["contenido"]
-        guardar_accion_pendiente(
-            db, telefono=telefono, tool="lote",
-            argumentos={"acciones": datos["acciones"], "dudas": datos["dudas"]},
-            mensaje_original=datos["mensaje_original"], reportado_por=datos["reportado_por"],
-        )
-        return {"status": "esperando_confirmacion",
-                "mensaje_bot": formatear_confirmacion_lote(db, datos["acciones"], datos["dudas"])}
+    # ambigua
+    if resultado_agente.get("inmediata"):
+        # el agente no pudo procesar el mensaje (no es una duda sobre los datos): se avisa al momento
+        return {"status": "no_procesado", "mensaje_bot": resultado_agente["contenido"]}
+    dudas = resultado_agente.get("dudas") or [{"pregunta": resultado_agente["contenido"], "texto_afectado": None}]
+    creadas = guardar_dudas(db, telefono=telefono, dudas=dudas, reportado_por=reportado_por,
+                            mensaje_por_defecto=contenido)
+    return {"status": "ambigua_guardada", "aclaraciones": [a.id for a in creadas]}
 
-    else:  # ambigua -- incluye el caso de una aclaración que sigue sin resolverse
-        guardar_aclaracion(
-            db, telefono=telefono, mensaje_original=contenido,
-            pregunta_generada=resultado_agente["contenido"], reportado_por=reportado_por,
-        )
-        return {"status": "ambigua_guardada", "mensaje_bot": resultado_agente["contenido"]}
+
+def resolver_duda(db: Session, aclaracion_id: int, texto_respuesta: str, telefono: str,
+                  reportado_por: str) -> dict:
+    """
+    Alguien escribió "D12 <respuesta>". Como lo escribió a propósito, aquí SÍ se contesta en el grupo.
+    La duda queda RESUELTA solo si con la respuesta el agente ya puede actuar; si sigue sin quedar
+    claro, queda PENDIENTE con la pregunta actualizada.
+    """
+    aclaracion = db.get(Aclaracion, aclaracion_id)
+    if aclaracion is None:
+        return {"status": "duda_no_encontrada", "mensaje_bot": f"No encuentro la duda D{aclaracion_id}."}
+    if aclaracion.estado != EstadoAclaracion.PENDIENTE:
+        return {"status": "duda_ya_resuelta", "mensaje_bot": f"D{aclaracion_id} ya estaba resuelta."}
+    if not texto_respuesta:
+        return {"status": "duda_sin_respuesta", "mensaje_bot": (
+            f"Escribe la respuesta después del número. Ejemplo: D{aclaracion_id} 50 mil mensualidad")}
+
+    resultado = procesar_respuesta_aclaracion(db, aclaracion, texto_respuesta, reportado_por=reportado_por)
+
+    if resultado["tipo"] in ("ambigua", "ignorado", "consulta_resuelta"):
+        if resultado["tipo"] == "ambigua":
+            aclaracion.pregunta_generada = resultado["contenido"]
+            db.commit()
+        return {"status": "duda_pendiente",
+                "mensaje_bot": f"D{aclaracion_id} sigue pendiente: {aclaracion.pregunta_generada}"}
+
+    resolver_aclaracion(db, aclaracion_id, respuesta=texto_respuesta)
+    final = manejar_resultado_agente(db, resultado, telefono=telefono, contenido=texto_respuesta,
+                                     reportado_por=reportado_por)
+    if "mensaje_bot" not in final:
+        final["mensaje_bot"] = f"✅ D{aclaracion_id} resuelta."
+    return final

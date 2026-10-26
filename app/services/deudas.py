@@ -16,7 +16,8 @@ def registrar_deuda(
     mensaje_original: str,
     concepto: str | None = None,
     cliente_nombre: str | None = None, 
-    commit: bool = True
+    commit: bool = True,
+    pago_id: int | None = None,  # pago parcial del que nace esta deuda (para poder anularla junto con él)
 ) -> Deuda:
     cliente_id = asegurar_cliente(db, cliente_id, cliente_nombre)
     if cliente_id is None:
@@ -28,6 +29,7 @@ def registrar_deuda(
         concepto=concepto,
         reportado_por=reportado_por,
         mensaje_original=mensaje_original,
+        pago_id=pago_id,
     )
     db.add(deuda)
     db.flush()
