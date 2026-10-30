@@ -9,6 +9,7 @@ from app.services import fechas
 from app.services.aclaraciones import get_aclaraciones_pendientes_del_dia
 from app.services.formato import pesos
 from app.services.membresias import obtener_membresias_por_vencer
+from app.services import gym
 
 def get_cierre_diario(db: Session, fecha: date | None = None) -> dict:
     """
@@ -75,17 +76,14 @@ def _concepto_de(pago: Pago) -> str:
     return " + ".join(nombres) or "Pago"
 
 
-def generar_reporte_dia(db: Session, fecha: date | None = None) -> str:
+def datos_reporte_dia(db: Session, fecha: date | None = None) -> dict:
     """
-    El reporte de fin de día: todo lo que se hizo, con el número de cada cosa
-    (P45 = pago, D12 = duda) para poder anularla o responderla desde el grupo.
+    La misma información del reporte de fin de día, como datos para la pantalla Hoy del dashboard.
     """
     fecha = fecha or fechas.hoy()
     inicio, fin = fechas.limites_del_dia(fecha)
     zona = fechas.ZONA_HORARIA
-    lineas = [f"📋 Reporte del {fecha.strftime('%d/%m/%Y')}"]
 
-    # --- pagos del día (los anulados salen más abajo, no se cuentan aquí)
     pagos = (
         db.query(Pago)
         .filter(Pago.timestamp >= inicio, Pago.timestamp < fin, Pago.estado != EstadoPago.ANULADO)
@@ -96,15 +94,131 @@ def generar_reporte_dia(db: Session, fecha: date | None = None) -> str:
     nombres = {c.id: c.nombre for c in db.query(Cliente).filter(Cliente.id.in_(ids_clientes))} if ids_clientes else {}
     cierre = get_cierre_diario(db, fecha)
 
+    anulaciones = (
+        db.query(Evento)
+        .filter(Evento.tipo == "PAGO_ANULADO", Evento.timestamp >= inicio, Evento.timestamp < fin)
+        .order_by(Evento.timestamp.asc())
+        .all()
+    )
+    deudas = (
+        db.query(Deuda)
+        .filter(Deuda.fecha >= inicio, Deuda.fecha < fin, Deuda.estado != EstadoDeuda.ANULADA)
+        .order_by(Deuda.fecha.asc())
+        .all()
+    )
+    resueltas = (
+        db.query(Aclaracion)
+        .filter(Aclaracion.estado == EstadoAclaracion.RESUELTA,
+                Aclaracion.resuelto_timestamp >= inicio, Aclaracion.resuelto_timestamp < fin)
+        .order_by(Aclaracion.id.asc())
+        .all()
+    )
+    return {
+        "fecha": fecha,
+        "total": cierre["total_general"],
+        "por_metodo": cierre["por_metodo_pago"],
+        "pagos": [
+            {
+                "id": p.id,
+                "hora": p.timestamp.astimezone(zona).strftime("%H:%M"),
+                "cliente": nombres.get(p.cliente_id, "Sin cliente"),
+                "concepto": _concepto_de(p),
+                "monto": p.monto_total,
+                "metodo": p.metodo_pago.value.capitalize(),
+                "reportado_por": p.reportado_por,
+                "por_aclarar": p.estado == EstadoPago.PENDIENTE_ACLARACION,
+            }
+            for p in pagos
+        ],
+        "anulados": [
+            {
+                "pago_id": e.ref_pago_id,
+                "cliente": (e.datos or {}).get("cliente") or "Sin cliente",
+                "monto": (e.datos or {}).get("monto"),
+                "anulado_por": e.reportado_por,
+                "hora": e.timestamp.astimezone(zona).strftime("%H:%M"),
+            }
+            for e in anulaciones
+        ],
+        "deudas": [
+            {"cliente": d.cliente.nombre, "monto": d.monto, "concepto": d.concepto, "pago_id": d.pago_id}
+            for d in deudas
+        ],
+        "dudas": get_aclaraciones_pendientes_del_dia(db),
+        "dudas_resueltas": resueltas,
+        "por_vencer": obtener_membresias_por_vencer(db),
+    }
+
+
+def datos_dia_local(db: Session, fecha: date) -> dict:
+    """Pagos, anulados y deudas del día en la base local, con la forma común (ver gym.datos_dia)."""
+    inicio, fin = fechas.limites_del_dia(fecha)
+    zona = fechas.ZONA_HORARIA
+    pagos = (
+        db.query(Pago)
+        .filter(Pago.timestamp >= inicio, Pago.timestamp < fin, Pago.estado != EstadoPago.ANULADO)
+        .order_by(Pago.timestamp.asc())
+        .all()
+    )
+    ids_clientes = {p.cliente_id for p in pagos if p.cliente_id}
+    nombres = {c.id: c.nombre for c in db.query(Cliente).filter(Cliente.id.in_(ids_clientes))} if ids_clientes else {}
+    anulaciones = (
+        db.query(Evento)
+        .filter(Evento.tipo == "PAGO_ANULADO", Evento.timestamp >= inicio, Evento.timestamp < fin)
+        .order_by(Evento.timestamp.asc())
+        .all()
+    )
+    deudas = (
+        db.query(Deuda)
+        .filter(Deuda.fecha >= inicio, Deuda.fecha < fin, Deuda.estado != EstadoDeuda.ANULADA)
+        .order_by(Deuda.fecha.asc())
+        .all()
+    )
+    return {
+        "cierre": get_cierre_diario(db, fecha),
+        "pagos": [{
+            "numero": p.id,
+            "hora": p.timestamp.astimezone(zona).strftime("%H:%M"),
+            "cliente": nombres.get(p.cliente_id, "Sin cliente"),
+            "concepto": _concepto_de(p),
+            "monto": p.monto_total,
+            "metodo": p.metodo_pago.value.capitalize(),
+            "reportado_por": p.reportado_por,
+            "por_aclarar": p.estado == EstadoPago.PENDIENTE_ACLARACION,
+        } for p in pagos],
+        "anulados": [{
+            "numero": e.ref_pago_id,
+            "cliente": (e.datos or {}).get("cliente"),
+            "monto": (e.datos or {}).get("monto"),
+            "anulado_por": e.reportado_por,
+        } for e in anulaciones],
+        "deudas": [{"cliente": d.cliente.nombre, "monto": d.monto, "concepto": d.concepto} for d in deudas],
+    }
+
+
+def generar_reporte_dia(db: Session, fecha: date | None = None) -> str:
+    """
+    El reporte de fin de día: todo lo que se hizo, con el número de cada cosa
+    (P45 = pago, D12 = duda) para poder anularla o responderla desde el grupo.
+    """
+    fecha = fecha or fechas.hoy()
+    inicio, fin = fechas.limites_del_dia(fecha)
+    zona = fechas.ZONA_HORARIA
+    lineas = [f"📋 Reporte del {fecha.strftime('%d/%m/%Y')}"]
+
+    # lo que depende de la base (pagos, anulados, deudas) viene de gym; las dudas siguen locales
+    datos = gym.datos_dia(db, fecha)
+    cierre = datos["cierre"]
+    pagos, anulados, deudas = datos["pagos"], datos["anulados"], datos["deudas"]
+
     lineas.append("")
     if pagos:
         lineas.append(f"💰 Pagos ({len(pagos)}) · total {pesos(cierre['total_general'])}")
         for p in pagos:
-            por_aclarar = " ⚠️ por aclarar" if p.estado == EstadoPago.PENDIENTE_ACLARACION else ""
+            por_aclarar = " ⚠️ por aclarar" if p["por_aclarar"] else ""
             lineas.append(
-                f"P{p.id} · {p.timestamp.astimezone(zona).strftime('%H:%M')} · "
-                f"{nombres.get(p.cliente_id, 'Sin cliente')} · {_concepto_de(p)} {pesos(p.monto_total)} · "
-                f"{p.metodo_pago.value.capitalize()} · {p.reportado_por}{por_aclarar}"
+                f"P{p['numero']} · {p['hora']} · {p['cliente']} · {p['concepto']} {pesos(p['monto'])} · "
+                f"{p['metodo']} · {p['reportado_por']}{por_aclarar}"
             )
         if cierre["por_metodo_pago"]:
             lineas.append("Por método: " + " · ".join(
@@ -113,29 +227,16 @@ def generar_reporte_dia(db: Session, fecha: date | None = None) -> str:
         lineas.append("💰 No se registraron pagos hoy.")
 
     # --- anulaciones hechas hoy (aunque el pago sea de otro día)
-    anulaciones = (
-        db.query(Evento)
-        .filter(Evento.tipo == "PAGO_ANULADO", Evento.timestamp >= inicio, Evento.timestamp < fin)
-        .order_by(Evento.timestamp.asc())
-        .all()
-    )
-    if anulaciones:
-        lineas += ["", f"↩️ Anulados hoy ({len(anulaciones)})"]
-        for e in anulaciones:
-            d = e.datos or {}
-            monto = pesos(d["monto"]) if d.get("monto") else ""
-            lineas.append(f"P{e.ref_pago_id} · {d.get('cliente') or 'Sin cliente'} {monto} · anulado por {e.reportado_por}")
+    if anulados:
+        lineas += ["", f"↩️ Anulados hoy ({len(anulados)})"]
+        for e in anulados:
+            monto = pesos(e["monto"]) if e.get("monto") else ""
+            lineas.append(f"P{e['numero']} · {e['cliente'] or 'Sin cliente'} {monto} · anulado por {e['anulado_por']}")
 
     # --- deudas nuevas
-    deudas = (
-        db.query(Deuda)
-        .filter(Deuda.fecha >= inicio, Deuda.fecha < fin, Deuda.estado != EstadoDeuda.ANULADA)
-        .order_by(Deuda.fecha.asc())
-        .all()
-    )
     if deudas:
         lineas += ["", f"📒 Deudas nuevas ({len(deudas)})"]
-        lineas += [f"{d.cliente.nombre} debe {pesos(d.monto)}" + (f" ({d.concepto})" if d.concepto else "")
+        lineas += [f"{d['cliente']} debe {pesos(d['monto'])}" + (f" ({d['concepto']})" if d.get("concepto") else "")
                    for d in deudas]
 
     # --- dudas: las abiertas (de cualquier día) y las que se resolvieron hoy
@@ -157,7 +258,7 @@ def generar_reporte_dia(db: Session, fecha: date | None = None) -> str:
         lineas.append(f"✅ Resueltas hoy: " + ", ".join(f"D{a.id}" for a in resueltas))
 
     # --- membresías por vencer
-    por_vencer = obtener_membresias_por_vencer(db)
+    por_vencer = gym.obtener_membresias_por_vencer(db)
     if por_vencer:
         lineas += ["", f"⏳ Por vencer ({len(por_vencer)})"]
         lineas += [f"{m['cliente_nombre']} · vence {m['fecha_fin'].strftime('%d/%m')}"

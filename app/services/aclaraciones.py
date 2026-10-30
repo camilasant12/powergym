@@ -1,8 +1,9 @@
 # app/services/aclaraciones.py
+import os
 import re
 
 from sqlalchemy.orm import Session
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from app.models.models import Aclaracion, EstadoAclaracion
 
 
@@ -56,6 +57,58 @@ def formatear_resumen_diario(aclaraciones: list) -> str:
     ]
     return ("Dudas pendientes (responde con su número, ej: D12 50 mil mensualidad):\n"
             + "\n".join(lineas))
+
+
+def preguntar_dudas() -> bool:
+    """
+    PREGUNTAR_DUDAS=true (por defecto): cuando un mensaje queda dudoso, el bot lo pregunta al momento
+    en el grupo, con el número de la duda para responder "D12 <respuesta>". La duda además queda guardada.
+    PREGUNTAR_DUDAS=false: modelo original, en silencio hasta el reporte de la noche.
+    """
+    return os.getenv("PREGUNTAR_DUDAS", "true").strip().lower() not in {"false", "0", "no", "off"}
+
+
+def ventana_respuesta_minutos() -> int:
+    """Tiempo (min) en que quien reportó puede contestar la pregunta sin escribir D<n>. Después, solo con D<n>."""
+    try:
+        return int(os.getenv("ACLARACION_VENTANA_MINUTOS", "10"))
+    except ValueError:
+        return 10
+
+
+def formatear_preguntas(creadas: list) -> str:
+    """El texto que el bot escribe en el grupo para dudas recién guardadas."""
+    minutos = ventana_respuesta_minutos()
+    if len(creadas) == 1:
+        a = creadas[0]
+        return (f"❓ D{a.id}: {a.pregunta_generada}\n"
+                f"Responde aquí en los próximos {minutos} min; después, con D{a.id} <respuesta>")
+    lineas = [f"D{a.id}: {a.pregunta_generada}" for a in creadas]
+    return ("❓ Necesito aclarar:\n" + "\n".join(lineas)
+            + f"\nResponde con su número, ej: D{creadas[0].id} <respuesta>")
+
+
+def aclaracion_para_respuesta_implicita(db: Session, telefono: str,
+                                        ahora: datetime | None = None) -> Aclaracion | None:
+    """
+    La duda a la que probablemente responde este mensaje SIN escribir D<n>: la única duda pendiente de
+    esta persona preguntada hace menos de ACLARACION_VENTANA_MINUTOS. Con varias dudas abiertas no se
+    adivina cuál (hay que escribir D<n>), y pasada la ventana tampoco: la duda sigue en el reporte.
+    Solo aplica si el bot pregunta en el grupo (PREGUNTAR_DUDAS=true).
+    """
+    if not preguntar_dudas():
+        return None
+    ahora = ahora or datetime.now(timezone.utc)
+    limite = ahora - timedelta(minutes=ventana_respuesta_minutos())
+
+    def _utc(ts):
+        return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+
+    recientes = [
+        a for a in db.query(Aclaracion).filter_by(telefono=telefono, estado=EstadoAclaracion.PENDIENTE).all()
+        if _utc(a.timestamp) >= limite
+    ]
+    return recientes[0] if len(recientes) == 1 else None
 
 
 # "D12 50 mil mensualidad" / "d12: 50 mil". Sin espacio entre la D y el número, para no

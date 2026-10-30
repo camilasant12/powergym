@@ -1,0 +1,139 @@
+<!-- app/templates/hoy.html -->
+{% extends "base.html" %}
+{% block title %}Hoy — Power Gym{% endblock %}
+
+{% block content %}
+<hgroup>
+    <h1>{% if es_hoy %}Hoy, {% endif %}{{ dia.strftime("%d/%m/%Y") }}</h1>
+    <p>Todo lo que el bot registró en el grupo. Es lo mismo que llega en el reporte de la noche.</p>
+</hgroup>
+
+<nav>
+    <ul>
+        <li><a href="/dashboard/hoy?fecha={{ anterior.isoformat() }}">‹ Día anterior</a></li>
+        {% if not es_hoy %}<li><a href="/dashboard/hoy">Ir a hoy</a></li>{% endif %}
+        <li><a href="/dashboard/hoy?fecha={{ siguiente.isoformat() }}">Día siguiente ›</a></li>
+    </ul>
+</nav>
+
+{% if msg %}<article><p>{{ msg }}</p></article>{% endif %}
+
+<div class="grid">
+    <article>
+        <small>Total del día</small>
+        <h2>{{ d.total | pesos }}</h2>
+        <small>{{ d.pagos | length }} pago(s)</small>
+    </article>
+    {% for metodo, valor in d.por_metodo.items() %}
+    <article>
+        <small>{{ metodo | capitalize }}</small>
+        <h2>{{ valor | pesos }}</h2>
+    </article>
+    {% endfor %}
+    <article>
+        <small>Dudas sin resolver</small>
+        <h2>{{ d.dudas | length }}</h2>
+    </article>
+</div>
+
+<h2>Dudas por resolver</h2>
+{% if d.dudas %}
+    <p><small>El bot no preguntó en el grupo. Responde aquí y se registra con tu respuesta.</small></p>
+    {% for a in d.dudas %}
+    <article>
+        <small>{{ a.reportado_por }} · D{{ a.id }} · pendiente</small>
+        <p><strong>«{{ a.mensaje_original }}»</strong><br>{{ a.pregunta_generada }}</p>
+        <form method="post" action="/dashboard/hoy/duda/{{ a.id }}">
+            <input type="hidden" name="fecha" value="{{ dia.isoformat() }}">
+            <fieldset role="group">
+                <input type="text" name="respuesta" placeholder="Ej: Juan Pérez, mensualidad en efectivo" required aria-label="Respuesta a D{{ a.id }}">
+                <button type="submit">Responder</button>
+            </fieldset>
+        </form>
+    </article>
+    {% endfor %}
+{% else %}
+    <p>No hay dudas pendientes 🎉</p>
+{% endif %}
+
+<h2>Pagos</h2>
+{% if d.pagos %}
+<div class="overflow-auto">
+<table>
+    <thead>
+        <tr><th>Hora</th><th>Cliente</th><th>Concepto</th><th>Monto</th><th>Método</th><th>Reportó</th><th>Nº</th><th></th></tr>
+    </thead>
+    <tbody>
+        {% for p in d.pagos %}
+        <tr>
+            <td>{{ p.hora }}</td>
+            <td><strong>{{ p.cliente }}</strong>{% if p.por_aclarar %} <mark>⚠️ por aclarar</mark>{% endif %}</td>
+            <td>{{ p.concepto }}</td>
+            <td>{{ p.monto | pesos }}</td>
+            <td>{{ p.metodo }}</td>
+            <td>{{ p.reportado_por }}</td>
+            <td><small>P{{ p.id }}</small></td>
+            <td>
+                <details class="dropdown">
+                    <summary role="button" class="secondary outline">Anular</summary>
+                    <ul>
+                        <li>
+                            <form method="post" action="/dashboard/hoy/anular/{{ p.id }}">
+                                <input type="hidden" name="fecha" value="{{ dia.isoformat() }}">
+                                <small>Se cancela la membresía de este pago. No se borra nada.</small>
+                                <input type="text" name="motivo" placeholder="Motivo (opcional)" aria-label="Motivo">
+                                <button type="submit">Sí, anular P{{ p.id }}</button>
+                            </form>
+                        </li>
+                    </ul>
+                </details>
+            </td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+</div>
+{% else %}
+    <p>No se registraron pagos en este día.</p>
+{% endif %}
+
+{% if d.anulados %}
+<h2>Anulados</h2>
+<ul>
+    {% for a in d.anulados %}
+    <li><del>{{ a.cliente }}{% if a.monto %} · {{ a.monto | pesos }}{% endif %}</del>
+        <small>P{{ a.pago_id }} · anulado por {{ a.anulado_por }} a las {{ a.hora }}</small></li>
+    {% endfor %}
+</ul>
+{% endif %}
+
+{% if d.deudas %}
+<h2>Deudas nuevas</h2>
+<ul>
+    {% for x in d.deudas %}
+    <li>{{ x.cliente }} · {{ x.monto | pesos }}{% if x.concepto %} <small>({{ x.concepto }})</small>{% endif %}</li>
+    {% endfor %}
+</ul>
+{% endif %}
+
+{% if d.dudas_resueltas %}
+<h2>Dudas resueltas</h2>
+<ul>
+    {% for a in d.dudas_resueltas %}
+    <li><strong>D{{ a.id }}</strong> · «{{ a.mensaje_original }}» → {{ a.respuesta }}</li>
+    {% endfor %}
+</ul>
+{% endif %}
+
+{% if d.por_vencer %}
+<h2>Por vencer</h2>
+<ul>
+    {% for m in d.por_vencer %}
+    <li>{{ m.cliente_nombre }} · vence {{ m.fecha_fin.strftime("%d/%m") }}
+        ({% if m.dias_restantes == 0 %}hoy{% else %}{{ m.dias_restantes }} d{% endif %})</li>
+    {% endfor %}
+</ul>
+{% endif %}
+
+<p><small>También puedes anular desde el grupo escribiendo <strong>anular P45</strong>.</small></p>
+{% endblock %}

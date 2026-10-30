@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.models.models import (
     Cliente, Deuda, EstadoDeuda, EstadoMembresia, EstadoPago, Membresia, Pago,
 )
+from app.services import gym
 from app.services.eventos import registrar_evento
 from app.services.formato import pesos
 from app.services.whatsapp import es_admin, nombre_del_equipo
@@ -89,6 +90,8 @@ def anular_pago(db: Session, pago_id: int, anulado_por: str, motivo: str | None 
 def manejar_anulacion(db: Session, pago_id: int, telefono: str) -> dict:
     """El comando 'anular P45' escrito en el grupo. Puede anular un admin o quien reportó ese pago."""
     quien = nombre_del_equipo(telefono)
+    if gym.usar_supabase():
+        return _manejar_anulacion_supabase(db, pago_id, telefono, quien)
     pago = db.get(Pago, pago_id)
     if pago is None:
         return {"status": "anulacion_rechazada", "mensaje_bot": f"No encuentro el pago P{pago_id}."}
@@ -106,6 +109,26 @@ def manejar_anulacion(db: Session, pago_id: int, telefono: str) -> dict:
         texto += " Cancelé la membresía que había activado."
     if r["deudas_anuladas"]:
         texto += " Anulé también el saldo pendiente que había generado."
+    if r["membresias_posteriores"]:
+        texto += " ⚠️ Tiene una membresía posterior: sus fechas no se recalcularon, revísalas."
+    return {"status": "pago_anulado", "mensaje_bot": texto}
+
+
+
+def _manejar_anulacion_supabase(db: Session, numero: int, telefono: str, quien: str) -> dict:
+    info = gym.info_pago(db, numero)
+    if info is None:
+        return {"status": "anulacion_rechazada", "mensaje_bot": f"No encuentro el pago P{numero}."}
+    if not (es_admin(telefono) or info["reportado_por"] == quien):
+        return {"status": "anulacion_rechazada", "mensaje_bot": (
+            f"P{numero} lo reportó {info['reportado_por']}: solo esa persona o un admin puede anularlo.")}
+    try:
+        r = gym.anular(db, numero, anulado_por=quien, motivo=f"Anulado desde WhatsApp por {quien}")
+    except ValueError as e:
+        return {"status": "anulacion_rechazada", "mensaje_bot": str(e) + "."}
+    texto = f"↩️ Anulé P{numero} ({r['cliente'] or 'sin cliente'}, {pesos(info['monto'])})."
+    if r["membresias_canceladas"]:
+        texto += " Cancelé la membresía que había activado."
     if r["membresias_posteriores"]:
         texto += " ⚠️ Tiene una membresía posterior: sus fechas no se recalcularon, revísalas."
     return {"status": "pago_anulado", "mensaje_bot": texto}

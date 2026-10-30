@@ -105,6 +105,37 @@ CASOS_CLIENTES_LOTES: list[CasoEvaluacion] = [
         notas="Una persona sin pago, abono ni deuda no es una operación: no crea cliente ni registra nada.",
         fuente="prueba 12",
     ),
+
+    # ---------- Nombre + concepto sin verbo = pago (punto 2 de la prueba del grupo) ----------
+    CasoEvaluacion(
+        mensaje="Sharith Sáenz mensualidad",
+        reportado_por="Guillén",
+        tipo_esperado=TipoEsperado.ACCION,
+        tool_esperada="registrar_pago",
+        clientes_nuevos=["Sharith Sáenz"],
+        notas="Telegráfico: nombre + plan del catálogo es el pago de ese plan, aunque no diga 'pagó'.",
+        fuente="prueba en grupo, punto 2",
+    ),
+    CasoEvaluacion(
+        mensaje="Ana Narváez quincena",
+        reportado_por="Betty",
+        tipo_esperado=TipoEsperado.ACCION,
+        tool_esperada="registrar_pago",
+        clientes_nuevos=["Ana Narváez"],
+        notas="Igual: nombre + quincena = pago de quincena.",
+        fuente="prueba en grupo, punto 2",
+    ),
+
+    # ---------- Fecha de inicio en el mensaje (punto 9) ----------
+    CasoEvaluacion(
+        mensaje="Natalia Osorio Vega pagó mensualidad en efectivo. Inicio 14 de octubre",
+        reportado_por="Betty",
+        tipo_esperado=TipoEsperado.ACCION,
+        tool_esperada="registrar_pago",
+        clientes_nuevos=["Natalia Osorio Vega"],
+        notas="Debe mandar fecha_inicio = 14 de octubre del año de «Hoy es …» (la membresía empezó antes; el pago es de hoy).",
+        fuente="prueba en grupo, punto 9",
+    ),
 ]
 
 

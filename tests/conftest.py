@@ -1,13 +1,35 @@
 # tests/conftest.py
+import os
+
+# Los tests corren siempre contra la base local (SQLite en memoria), pase lo que pase en el .env.
+# Debe fijarse antes de importar la app: load_dotenv no pisa variables que ya existen.
+os.environ["GYM_BACKEND"] = "local"
+# la mayoría de los tests supone el modelo original (dudas en silencio); los de preguntar lo activan aparte
+os.environ["PREGUNTAR_DUDAS"] = "false"
+
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from app.database import Base
 from app.models.models import Cliente
 
-TEST_DATABASE_URL = "postgresql+psycopg2://power_gym:powergym12.@localhost:5432/power_gym_test_db"
+TEST_DATABASE_URL = "sqlite://"
 
-engine = create_engine(TEST_DATABASE_URL, connect_args={"options": "-c timezone=America/Bogota"})
+from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import StaticPool
+engine = create_engine(TEST_DATABASE_URL, connect_args={"check_same_thread": False}, poolclass=StaticPool)
 TestSessionLocal = sessionmaker(bind=engine)
 
 

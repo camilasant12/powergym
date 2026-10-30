@@ -11,8 +11,9 @@ from app.services.comandos import detectar_comando, ejecutar_comando
 from app.services.mensajes import guardar_mensaje_raw, mensaje_ya_procesado
 from app.services.confirmaciones import hay_accion_pendiente, procesar_respuesta_confirmacion, procesar_confirmacion_admin
 from app.services.agente import manejar_resultado_agente, procesar_mensaje_con_agente, resolver_duda
-from app.services.aclaraciones import detectar_respuesta_duda
+from app.services.aclaraciones import aclaracion_para_respuesta_implicita, detectar_respuesta_duda
 from app.services.anulaciones import detectar_anulacion, manejar_anulacion
+from app.services.detalle_pago import detectar_consulta_pago, describir_pago
 from app.services.whatsapp import (
     es_admin, nombre_del_equipo, numero_autorizado, obtener_numeros_autorizados,
 )
@@ -166,12 +167,30 @@ async def recibir_mensaje(
                 print(f"ANULACIÓN: {resultado_final}")
                 return _con_respuesta(resultado_final)
 
+            # 2d. Ver un pago ("pago P85"): consulta fija, sin modelo
+            numero_pago = detectar_consulta_pago(contenido)
+            if numero_pago is not None:
+                respuesta = describir_pago(db, numero_pago)
+                print(f"DETALLE DE PAGO: {respuesta}")
+                return {"status": "comando_resuelto", "comando": "pago", "respuesta": respuesta}
+
             # 3. Comando fijo (cierre, deudores, etc.) -- solo si no hay nada pendiente
             comando = detectar_comando(contenido)
             if comando is not None:
                 respuesta = ejecutar_comando(db, comando)
                 print(f"COMANDO DETECTADO: {comando} -> {respuesta}")
                 return {"status": "comando_resuelto", "comando": comando.value, "respuesta": respuesta}
+
+            # 3b. Respuesta SIN número a la pregunta que el bot acaba de hacer (ventana de 10 min).
+            #     Si el agente ve que no era la respuesta, sigue como mensaje nuevo.
+            duda_reciente = aclaracion_para_respuesta_implicita(db, telefono)
+            if duda_reciente is not None:
+                resultado_final = resolver_duda(
+                    db, duda_reciente.id, contenido, telefono=telefono, reportado_por=reportado_por, implicita=True
+                )
+                if resultado_final is not None:
+                    print(f"RESPUESTA (SIN NÚMERO) A DUDA D{duda_reciente.id}: {resultado_final}")
+                    return _con_respuesta(resultado_final)
 
             # 4. Mensaje nuevo normal -- pasa al agente
             resultado_agente = procesar_mensaje_con_agente(db, contenido, reportado_por=reportado_por)

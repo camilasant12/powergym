@@ -18,8 +18,9 @@ def registrar_deuda(
     cliente_nombre: str | None = None, 
     commit: bool = True,
     pago_id: int | None = None,  # pago parcial del que nace esta deuda (para poder anularla junto con él)
+    telefono: str | None = None,
 ) -> Deuda:
-    cliente_id = asegurar_cliente(db, cliente_id, cliente_nombre)
+    cliente_id = asegurar_cliente(db, cliente_id, cliente_nombre, telefono)
     if cliente_id is None:
         raise ValueError("Una deuda necesita un cliente")
     

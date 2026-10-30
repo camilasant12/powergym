@@ -21,10 +21,12 @@ def registrar_pago(
     mensaje_original: str,
     comprobante_url: str | None = None,
     cliente_nombre: str | None = None, 
-    commit: bool = True
+    commit: bool = True,
+    telefono: str | None = None,
+    fecha_inicio=None,
 ) -> Pago:
 
-    cliente_id = asegurar_cliente(db, cliente_id, cliente_nombre)
+    cliente_id = asegurar_cliente(db, cliente_id, cliente_nombre, telefono)
     # Regla dura: la suma de las líneas debe cuadrar con el monto total.
     # Si no cuadra, esto NO se resuelve solo -- se marca pendiente.
     suma_lineas = sum(l["monto"] for l in lineas)
@@ -69,6 +71,7 @@ def registrar_pago(
                     reportado_por=reportado_por,
                     mensaje_original=mensaje_original,
                     pago_id=pago.id,
+                    fecha_inicio=fecha_inicio,
                 )
                
 
@@ -124,6 +127,8 @@ def registrar_pago_parcial(
     tipo_membresia_id: int | None = None, 
     producto_servicio_id: int | None = None,
     cliente_nombre: str | None = None,
+    telefono: str | None = None,
+    fecha_inicio=None,
 ) -> dict:
     if monto_pagado >= monto_esperado:
         raise ValueError("monto_pagado debe ser menor que monto_esperado; usa register_payment para pagos completos")
@@ -144,7 +149,7 @@ def registrar_pago_parcial(
     else:
         raise ValueError("Debe especificar tipo_membresia_id o producto_servicio_id")
 
-    cliente_id = asegurar_cliente(db, cliente_id, cliente_nombre)     # ← aquí
+    cliente_id = asegurar_cliente(db, cliente_id, cliente_nombre, telefono)
     if cliente_id is None:
         raise ValueError("Un pago parcial necesita un cliente")
 
@@ -155,7 +160,8 @@ def registrar_pago_parcial(
         lineas=lineas, 
         reportado_por=reportado_por, 
         mensaje_original=mensaje_original,
-        commit=False
+        commit=False,
+        fecha_inicio=fecha_inicio,
     )
 
     saldo_pendiente = monto_esperado - monto_pagado

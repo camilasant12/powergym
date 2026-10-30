@@ -2,12 +2,14 @@
 from datetime import date
 from decimal import Decimal
 from sqlalchemy.orm import Session
-from app.services.clientes import buscar_cliente, crear_cliente
-from app.services.membresias import get_membresia_estado, obtener_membresias_por_vencer
-from app.services.deudas import get_customer_balance, listar_clientes_con_deudas, registrar_deuda
-from app.services.reportes import get_cierre_diario
-from app.services.pagos import registrar_pago, registrar_pago_parcial, get_pagos_cliente  # ajusta si el nombre real difiere
-from app.models.models import MetodoPago, ProductoServicio, TipoMembresia, TipoPago, Cliente
+# Todo acceso a datos del gimnasio pasa por gym: según GYM_BACKEND usa la base local o Supabase
+from app.services.gym import (
+    buscar_cliente, crear_cliente, get_membresia_estado, obtener_membresias_por_vencer,
+    get_customer_balance, listar_clientes_con_deudas, registrar_deuda, get_cierre_diario,
+    registrar_pago, registrar_pago_parcial, get_pagos_cliente,
+    precios_catalogo, nombre_cliente, nombre_membresia, nombre_producto,
+)
+from app.models.models import MetodoPago, TipoPago
 
 # La tool usa nombres descriptivos para el modelo; la BD usa TipoPago.
 TIPO_LINEA_A_TIPO_PAGO = {
@@ -116,6 +118,8 @@ TOOLS = [
             "properties": {
                 "cliente_id": {"type": ["integer", "null"], "description": "Puede ser null si es una venta sin cliente identificado (ej. rutina a un turista)"},
                 "cliente_nombre": {"type": "string", "description": "SOLO cuando buscar_cliente no encontró a la persona (cliente_id null): su nombre completo como aparece en el mensaje. El sistema la registra como cliente nuevo junto con el pago, al confirmar. Nunca lo mandes junto con un cliente_id."},
+                "telefono": {"type": "string", "description": "Solo si el mensaje trae un número de teléfono del cliente (ej. '3115917894'). Se guarda al crear el cliente nuevo."},
+                "fecha_inicio": {"type": "string", "description": "YYYY-MM-DD. SOLO si el mensaje dice desde cuándo empieza la membresía (ej. 'inicio 14 de octubre'): pago tardío de una membresía que arrancó antes. La fecha del pago sigue siendo hoy. Sin esta frase, no lo mandes."},
                 "monto_total": {"type": "number"},
                 "metodo_pago": {"type": "string", "enum": ["EFECTIVO", "NEQUI", "QR", "TRANSFERENCIA"]},
                 "lineas": {
@@ -143,6 +147,8 @@ TOOLS = [
             "properties": {
                 "cliente_id": {"type": ["integer", "null"]},
                 "cliente_nombre": {"type": "string", "description": "SOLO cuando buscar_cliente no encontró a la persona (cliente_id null): su nombre completo como aparece en el mensaje. El sistema la registra como cliente nuevo junto con el pago, al confirmar. Nunca lo mandes junto con un cliente_id."},
+                "telefono": {"type": "string", "description": "Solo si el mensaje trae un número de teléfono del cliente (ej. '3115917894'). Se guarda al crear el cliente nuevo."},
+                "fecha_inicio": {"type": "string", "description": "YYYY-MM-DD. SOLO si el mensaje dice desde cuándo empieza la membresía (ej. 'inicio 14 de octubre'): pago tardío de una membresía que arrancó antes. La fecha del pago sigue siendo hoy. Sin esta frase, no lo mandes."},
                 "monto_pagado": {"type": "number"},
                 "monto_esperado": {"type": "number"},
                 "metodo_pago": {"type": "string", "enum": ["EFECTIVO", "NEQUI", "QR", "TRANSFERENCIA"]},
@@ -161,6 +167,7 @@ TOOLS = [
             "properties": {
                 "cliente_id": {"type": ["integer", "null"]},
                 "cliente_nombre": {"type": "string", "description": "SOLO cuando buscar_cliente no encontró a la persona (cliente_id null): su nombre completo como aparece en el mensaje. El sistema la registra como cliente nuevo junto con el pago, al confirmar. Nunca lo mandes junto con un cliente_id."},
+                "telefono": {"type": "string", "description": "Solo si el mensaje trae un número de teléfono del cliente (ej. '3115917894'). Se guarda al crear el cliente nuevo."},
                 "monto": {"type": "number"},
                 "concepto": {"type": "string"},
             },
@@ -199,6 +206,7 @@ TOOLS = [
             "properties": {
                 "pregunta": {"type": "string", "description": "La pregunta específica, en español, tono directo de WhatsApp."},
                 "texto_afectado": {"type": "string", "description": "Solo si el mensaje trae varias operaciones: el fragmento exacto del mensaje al que se refiere esta duda."},
+                "es_consulta": {"type": "boolean", "description": "true si el mensaje es una PREGUNTA o consulta de solo lectura (alguien espera la respuesta ahora, ej. 'lista de pagos'); false o se omite si es un pago, deuda u otra operación a registrar."},
             },
             "required": ["pregunta"],
         },
@@ -231,6 +239,16 @@ TOOLS_LECTURA = {"buscar_cliente", "get_membresia_estado", "get_customer_balance
 TOOLS_ESCRITURA = {"registrar_pago", "registrar_pago_parcial", "registrar_deuda"}
 # TOOLS_CIERRE, junto a TOOLS_LECTURA y TOOLS_ESCRITURA
 TOOLS_CIERRE = {"responder_consulta", "pedir_aclaracion", "ignorar"}
+
+
+def _fecha_inicio(argumentos: dict) -> date | None:
+    valor = argumentos.get("fecha_inicio")
+    if not valor:
+        return None
+    try:
+        return date.fromisoformat(str(valor)[:10])
+    except ValueError:
+        raise ValueError(f"fecha_inicio inválida: {valor!r} (usa YYYY-MM-DD)")
 
 
 def ejecutar_tool(db: Session, nombre_tool: str, argumentos: dict, mensaje_original: str) -> dict:
@@ -285,6 +303,8 @@ def ejecutar_tool(db: Session, nombre_tool: str, argumentos: dict, mensaje_origi
             db,
             cliente_id=argumentos.get("cliente_id"),
             cliente_nombre=argumentos.get("cliente_nombre"),
+            telefono=argumentos.get("telefono"),
+            fecha_inicio=_fecha_inicio(argumentos),
             monto_total=Decimal(str(argumentos["monto_total"])),
             metodo_pago=MetodoPago(argumentos["metodo_pago"]),
             lineas=lineas,
@@ -294,11 +314,20 @@ def ejecutar_tool(db: Session, nombre_tool: str, argumentos: dict, mensaje_origi
         return {"pago_id": pago.id, "estado": pago.estado.value}
 
     elif nombre_tool == "registrar_pago_parcial":
-        resultado = registrar_pago_parcial(db, mensaje_original=mensaje_original, **argumentos)
+        args = {"cliente_id": None, **argumentos}       # cliente nuevo: llega solo cliente_nombre
+        args["fecha_inicio"] = _fecha_inicio(args)
+        args["monto_pagado"] = Decimal(str(args["monto_pagado"]))
+        args["monto_esperado"] = Decimal(str(args["monto_esperado"]))
+        if args.get("metodo_pago") is not None:
+            args["metodo_pago"] = MetodoPago(args["metodo_pago"])
+        resultado = registrar_pago_parcial(db, mensaje_original=mensaje_original, **args)
         return {"pago_id": resultado["pago"].id, "deuda_id": resultado["deuda"].id}
 
     elif nombre_tool == "registrar_deuda":
-        deuda = registrar_deuda(db, mensaje_original=mensaje_original, **argumentos)
+        args = {"cliente_id": None, **argumentos}
+        args.pop("fecha_inicio", None)
+        args["monto"] = Decimal(str(args["monto"]))
+        deuda = registrar_deuda(db, mensaje_original=mensaje_original, **args)
         return {"deuda_id": deuda.id}
 
     raise ValueError(f"Tool desconocida: {nombre_tool}")
@@ -314,8 +343,7 @@ def validar_montos_contra_catalogo(db: Session, nombre_tool: str, argumentos: di
         # el modelo manda los montos como int o float (ej. 28000.0)
         return Decimal(str(valor)) if valor is not None else None
 
-    precios_membresia = {t.id: t.precio_referencia for t in db.query(TipoMembresia).all()}
-    precios_producto = {p.id: p.precio_referencia for p in db.query(ProductoServicio).all()}
+    precios_membresia, precios_producto = precios_catalogo(db)
 
     if nombre_tool == "registrar_pago":
         for linea in argumentos.get("lineas", []):
@@ -347,19 +375,28 @@ def _de(db: Session | None, cliente_id) -> str:
     """' de Nombre' si hay cliente; vacío si no."""
     if not cliente_id:
         return ""
-    cliente = db.get(Cliente, cliente_id) if db is not None else None
-    return f" de {cliente.nombre}" if cliente else f" de cliente #{cliente_id}"
+    nombre = nombre_cliente(db, cliente_id) if db is not None else None
+    return f" de {nombre}" if nombre else f" de cliente #{cliente_id}"
 
 def _nombre_concepto(db: Session | None, linea: dict) -> str | None:
     if db is None:
         return None
     if linea["tipo"] == "MEMBERSHIP_PAYMENT" and linea.get("tipo_membresia_id"):
-        t = db.get(TipoMembresia, linea["tipo_membresia_id"])
-        return t.nombre.value.lower() if t else None
+        return nombre_membresia(db, linea["tipo_membresia_id"])
     if linea["tipo"] == "PRODUCT_SALE" and linea.get("producto_servicio_id"):
-        p = db.get(ProductoServicio, linea["producto_servicio_id"])
-        return p.nombre if p else None
+        return nombre_producto(db, linea["producto_servicio_id"])
     return None
+
+def _desde(argumentos: dict) -> str:
+    f = argumentos.get("fecha_inicio")
+    if not f:
+        return ""
+    try:
+        d = date.fromisoformat(str(f)[:10])
+        return f", con inicio de la membresía el {d.strftime('%d/%m')}"
+    except ValueError:
+        return ""
+
 
 def describir_accion(tool: str, argumentos: dict, db: Session | None = None) -> str:
     """Una operación en una frase, sin la pregunta de confirmación."""
@@ -374,13 +411,13 @@ def describir_accion(tool: str, argumentos: dict, db: Session | None = None) -> 
             lineas_texto.append(f"{nombre}: ${linea['monto']}")
         
         return (f"registrar un pago de ${argumentos['monto_total']}{quien} "
-                f"por {argumentos['metodo_pago']} ({', '.join(lineas_texto)})")
+                f"por {argumentos['metodo_pago']} ({', '.join(lineas_texto)}){_desde(argumentos)}")
     elif tool == "registrar_deuda":
         return f"registrar una deuda de ${argumentos['monto']}{quien}"
     elif tool == "registrar_pago_parcial":
         faltante = argumentos["monto_esperado"] - argumentos["monto_pagado"]
         return (f"registrar un abono de ${argumentos['monto_pagado']}{quien} por {argumentos['metodo_pago']} "
-                f"(de ${argumentos['monto_esperado']} esperados, quedaría debiendo ${faltante})")
+                f"(de ${argumentos['monto_esperado']} esperados, quedaría debiendo ${faltante}){_desde(argumentos)}")
     elif tool == "crear_cliente":
         return f"crear un cliente nuevo: {argumentos['nombre']}"
     return "ejecutar una operación"

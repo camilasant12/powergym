@@ -8,11 +8,14 @@ from app.services.agente_tools import (
     TOOLS, TOOLS_ESCRITURA, ejecutar_tool, formatear_confirmacion, formatear_confirmacion_lote,
     validar_montos_contra_catalogo,
 )
-from app.services.aclaraciones import guardar_dudas, resolver_aclaracion, unir_preguntas
+from app.services.aclaraciones import (
+    formatear_preguntas, guardar_dudas, preguntar_dudas, resolver_aclaracion, unir_preguntas,
+)
 from rapidfuzz import fuzz
 
 from app.models.models import AccionPendiente, Aclaracion, Cliente, EstadoAccionPendiente, EstadoAclaracion
 from app.services.catalogo import obtener_catalogo_para_prompt
+from app.services import gym
 from app.services.clientes import normalizar_nombre
 from app.services.confirmaciones import confirmar_acciones, guardar_accion_pendiente, procesar_respuesta_confirmacion
 
@@ -60,7 +63,10 @@ REGLAS ABSOLUTAS — nunca las rompas, sin excepción:
    transferencia). Si el mensaje describe una venta en efectivo, no generes
    ninguna operación -- esos casos no se registran en este sistema.
    La RUTINA no es un producto, es un servicio: se registra siempre como
-   pago de rutina, sea en efectivo o digital.
+   pago de rutina, sea en efectivo o digital. Un reporte de rutinas sin nombre
+   de cliente ("hoy se registraron 3 rutinas", "3 rutinas") es una venta sin
+   cliente identificado: regístrala con cliente_id vacío y SIN cliente_nombre,
+   con la cantidad × el precio de la rutina del catálogo. No preguntes de quién fueron.
 
 7. MÉTODO DE PAGO: si el mensaje no dice cómo se pagó, es EFECTIVO -- la
    gran mayoría de los pagos del gimnasio son en efectivo y el equipo no lo
@@ -77,6 +83,22 @@ REGLAS ABSOLUTAS — nunca las rompas, sin excepción:
     manda cliente_nombre (el sistema la crea al confirmar; tú nunca creas clientes). Si hay
     varios, pide aclaración. Un mensaje que solo menciona a una persona, sin pago, abono ni
     deuda, no es una operación: pide aclaración.
+
+9. NOMBRE + CONCEPTO SIN VERBO ES UN PAGO. El equipo reporta de forma telegráfica. Un
+   mensaje que es el nombre de una persona seguido de un plan del catálogo
+   ("Sharith Sáenz mensualidad", "Ana Narváez quincena", "Camila semana") es el pago de
+   ese plan al precio del catálogo, aunque no diga "pagó". No es ambiguo ni charla:
+   busca al cliente y registra. Lo mismo con una persona + servicio o producto del
+   catálogo ("Mateo rutina"): sigue las reglas 6 y 7 (producto en efectivo no se registra;
+   método por defecto, efectivo). Un producto suelto sin persona ("1 agua") sigue la regla 6.
+
+10. FECHA DE INICIO DE LA MEMBRESÍA. Si el mensaje dice desde cuándo empieza o empezó la
+   membresía ("inicio 14 de octubre", "empezó el 14", "desde el 14/10"), manda ese día en
+   fecha_inicio (YYYY-MM-DD) en registrar_pago o registrar_pago_parcial. Es un pago tardío:
+   la membresía arrancó antes y la fecha del pago sigue siendo hoy. Pasar a YYYY-MM-DD una
+   fecha escrita en el mensaje no es calcular: usa el año de "Hoy es ..." (el año anterior
+   solo si de otra forma sería una fecha futura). Si no menciona inicio, NO mandes
+   fecha_inicio. Si la fecha es relativa o confusa ("hace una semana", "el lunes"), pide aclaración.
 
 REGLAS DE INTERPRETACIÓN
 
@@ -140,6 +162,13 @@ Todo mensaje entra en una de cuatro categorías:
   "¿quién debe?"). Usa únicamente las tools de solo lectura y, cuando ya
   tengas los datos, entrega la respuesta con la tool responder_consulta.
   Nunca uses una tool de escritura para responder una consulta.
+  También es una CONSULTA un mensaje que nombra a uno o varios clientes y habla
+  de su plan o membresía sin reportar un pago ni una deuda ("Juan José y
+  Alejandra no tienen plan activado", "¿Ana está al día?"): busca a cada
+  cliente, revisa su estado con get_membresia_estado y responde con
+  responder_consulta lo que diga el registro, uno por uno. Si un nombre
+  coincide con varios clientes, dilo en la respuesta y pregunta cuál (con
+  pedir_aclaracion y es_consulta=true).
   Para preguntas de si un cliente pagó, busca al cliente (si el nombre viene
   con variantes, ej. "umbe o cumbe", prueba cada una) y revisa sus pagos con
   get_pagos_cliente. Responde con lo que diga el registro: nunca afirmes que
@@ -150,6 +179,11 @@ Todo mensaje entra en una de cuatro categorías:
   caso NO ejecutes ninguna tool de escritura. En su lugar, usa la tool
   pedir_aclaracion con una pregunta clara y específica dirigida a quien
   reportó, señalando exactamente qué falta o qué es ambiguo.
+  Si lo ambiguo es una CONSULTA (alguien pregunta algo y espera la respuesta
+  ahora), marca es_consulta=true en pedir_aclaracion: la pregunta se hace al
+  momento. Antes de preguntar, intenta responder con la interpretación más
+  razonable (ej. "lista de pagos" sin más datos = el cierre de caja de hoy,
+  con get_cierre_diario). Pregunta solo si de verdad no puedes elegir.
 
 - NO RELEVANTE: conversación entre personas del equipo que no pide ni reporta
   nada del gimnasio: saludos, charla social, chistes, coordinación personal
@@ -248,7 +282,7 @@ def _personas_sin_atender(db: Session, buscados: list[tuple[str, list[int]]],
     """
     ids_atendidos = {tc.input.get("cliente_id") for tc in escrituras} - {None}
     nombres_atendidos = [tc.input["cliente_nombre"] for tc in escrituras if tc.input.get("cliente_nombre")]
-    nombres_atendidos += [c.nombre for c in db.query(Cliente).filter(Cliente.id.in_(ids_atendidos))]
+    nombres_atendidos += gym.nombres_de_clientes(db, ids_atendidos)
     texto_dudas = normalizar_nombre(" ".join(
         f"{d['pregunta']} {d.get('texto_afectado') or ''}" for d in dudas
     ))
@@ -286,7 +320,8 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
     # teléfono, y con ese número en el contexto el modelo mezclaba operaciones
     # en los lotes (le asignaba a un cliente el pago de otro). No lo necesita
     # para interpretar; el código lo agrega a cada operación (ver abajo).
-    contexto = f"Mensaje: \"{texto}\""
+    from app.services import fechas
+    contexto = f"Hoy es {fechas.hoy().isoformat()}.\nMensaje: \"{texto}\""
     uso = {campo: 0 for campo in CAMPOS_USO}
     uso["llamadas"] = 0
 
@@ -339,7 +374,8 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
                     "contenido": "El mensaje trae demasiadas operaciones para procesarlas juntas. ¿Puedes enviarlo en partes?"}
 
         dudas_modelo = [
-            {"pregunta": tc.input["pregunta"], "texto_afectado": tc.input.get("texto_afectado")}
+            {"pregunta": tc.input["pregunta"], "texto_afectado": tc.input.get("texto_afectado"),
+             "es_consulta": bool(tc.input.get("es_consulta"))}
             for tc in tool_calls if tc.name == "pedir_aclaracion"
         ]
 
@@ -384,7 +420,11 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
         if respuesta_call is not None:
             return {"tipo": "consulta_resuelta", "contenido": respuesta_call.input["respuesta"], "uso": uso}
 
-        # 3. CIERRE por ambigüedad: una o varias dudas juntas en una sola pregunta
+        # 3. CIERRE por ambigüedad: una o varias dudas juntas en una sola pregunta.
+        #    Si TODAS son sobre una consulta (alguien espera la respuesta ahora), se pregunta al
+        #    momento en el grupo y no se guarda como duda numerada: no hay nada que registrar después.
+        if dudas_modelo and all(d["es_consulta"] for d in dudas_modelo):
+            return {"tipo": "ambigua", "inmediata": True, "uso": uso, "contenido": unir_preguntas(dudas_modelo)}
         if dudas_modelo:
             return {"tipo": "ambigua", "contenido": unir_preguntas(dudas_modelo), "dudas": dudas_modelo, "uso": uso}
 
@@ -461,15 +501,16 @@ def _registrar_directo(db: Session, accion: AccionPendiente) -> dict:
 
 
 def manejar_resultado_agente(db: Session, resultado_agente: dict, telefono: str,
-                               contenido: str, reportado_por: str) -> dict:
+                               contenido: str, reportado_por: str, forzar_directo: bool = False) -> dict:
     """
     Toma el resultado de procesar_mensaje_con_agente() y decide qué hacer según su tipo.
     Lo que devuelva con "mensaje_bot" es lo que el bot escribe en el grupo; sin esa clave, calla.
       - acción / lote: se guarda como pendiente y se pide sí/no, o (CONFIRMAR_ACCIONES=false)
         se registra directo y en silencio.
       - consulta: se responde al momento.
-      - ambigua: NO se pregunta en el grupo. Cada duda se guarda con su número (D12) y sale en
-        el reporte del día; se responde con "D12 <respuesta>" (ver resolver_duda).
+      - ambigua: cada duda se guarda con su número (D12) y sale en el reporte del día. Con
+        PREGUNTAR_DUDAS=true (por defecto) además se pregunta al momento en el grupo; se responde
+        con "D12 <respuesta>" (ver resolver_duda).
       - ignorado: silencio.
     """
     tipo = resultado_agente["tipo"]
@@ -484,7 +525,7 @@ def manejar_resultado_agente(db: Session, resultado_agente: dict, telefono: str,
             db, telefono=telefono, tool=tool, argumentos=argumentos,
             mensaje_original=datos["mensaje_original"], reportado_por=datos["reportado_por"],
         )
-        if not confirmar_acciones():
+        if forzar_directo or not confirmar_acciones():
             return _registrar_directo(db, accion)
         if tipo == "accion_pendiente_confirmacion":
             mensaje = formatear_confirmacion(tool, argumentos, db=db)
@@ -505,13 +546,17 @@ def manejar_resultado_agente(db: Session, resultado_agente: dict, telefono: str,
     dudas = resultado_agente.get("dudas") or [{"pregunta": resultado_agente["contenido"], "texto_afectado": None}]
     creadas = guardar_dudas(db, telefono=telefono, dudas=dudas, reportado_por=reportado_por,
                             mensaje_por_defecto=contenido)
-    return {"status": "ambigua_guardada", "aclaraciones": [a.id for a in creadas]}
+    resultado = {"status": "ambigua_guardada", "aclaraciones": [a.id for a in creadas]}
+    if preguntar_dudas():
+        resultado["mensaje_bot"] = formatear_preguntas(creadas)
+    return resultado
 
 
 def resolver_duda(db: Session, aclaracion_id: int, texto_respuesta: str, telefono: str,
-                  reportado_por: str) -> dict:
+                  reportado_por: str, forzar_directo: bool = False, implicita: bool = False) -> dict | None:
     """
-    Alguien escribió "D12 <respuesta>". Como lo escribió a propósito, aquí SÍ se contesta en el grupo.
+    Alguien escribió "D12 <respuesta>" (o, con implicita=True, contestó sin número dentro de la ventana
+    de ACLARACION_VENTANA_MINUTOS: si no era la respuesta devuelve None). Como lo escribió a propósito, aquí SÍ se contesta en el grupo.
     La duda queda RESUELTA solo si con la respuesta el agente ya puede actuar; si sigue sin quedar
     claro, queda PENDIENTE con la pregunta actualizada.
     """
@@ -526,6 +571,11 @@ def resolver_duda(db: Session, aclaracion_id: int, texto_respuesta: str, telefon
 
     resultado = procesar_respuesta_aclaracion(db, aclaracion, texto_respuesta, reportado_por=reportado_por)
 
+    if implicita and resultado["tipo"] in ("ignorado", "consulta_resuelta"):
+        # no era la respuesta a la pregunta (sin D<n> puede ser un mensaje nuevo): la duda sigue
+        # pendiente y quien llama procesa el mensaje como uno normal
+        return None
+
     if resultado["tipo"] in ("ambigua", "ignorado", "consulta_resuelta"):
         if resultado["tipo"] == "ambigua":
             aclaracion.pregunta_generada = resultado["contenido"]
@@ -535,7 +585,7 @@ def resolver_duda(db: Session, aclaracion_id: int, texto_respuesta: str, telefon
 
     resolver_aclaracion(db, aclaracion_id, respuesta=texto_respuesta)
     final = manejar_resultado_agente(db, resultado, telefono=telefono, contenido=texto_respuesta,
-                                     reportado_por=reportado_por)
+                                     reportado_por=reportado_por, forzar_directo=forzar_directo)
     if "mensaje_bot" not in final:
         final["mensaje_bot"] = f"✅ D{aclaracion_id} resuelta."
     return final

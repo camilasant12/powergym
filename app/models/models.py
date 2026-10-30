@@ -3,6 +3,7 @@ from datetime import datetime, date
 from decimal import Decimal
 
 from sqlalchemy import JSON, String, Text, Numeric, Date, DateTime, ForeignKey, Enum
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
 
@@ -159,19 +160,22 @@ class Deuda(Base):
 
     cliente: Mapped["Cliente"] = relationship()  # <- AGREGAR ESTA LÍNEA
 
+# Las tres tablas siguientes (mensajes, acciones pendientes, aclaraciones) viven en Supabase, en las
+# tablas que crea la migración 0041 (nombres en inglés). Aquí se conservan los nombres en español de
+# los campos en Python; el primer argumento de mapped_column es el nombre real de la columna.
 class MensajeRaw(Base):
-    __tablename__ = "mensajes_raw"
+    __tablename__ = "whatsapp_messages"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    telefono: Mapped[str] = mapped_column(String(30), nullable=False)
-    tipo: Mapped[str] = mapped_column(nullable=False)
-    mensaje: Mapped[str] = mapped_column(Text, nullable=False)
-    timestamp: Mapped[datetime | None] = mapped_column(DateTime(), nullable=True)
-    payload_raw: Mapped[str] = mapped_column(String(), nullable=False)
+    telefono: Mapped[str] = mapped_column("phone", String(30), nullable=False)
+    tipo: Mapped[str] = mapped_column("kind", nullable=False)
+    mensaje: Mapped[str] = mapped_column("message", Text, nullable=False)
+    timestamp: Mapped[datetime | None] = mapped_column("message_timestamp", DateTime(), nullable=True)
+    payload_raw: Mapped[str] = mapped_column("raw_payload", String(), nullable=False)
     # id que WhatsApp le da a cada mensaje. UNIQUE: la base de datos misma impide guardar
     # dos veces el mismo mensaje. Nullable: los mensajes viejos y las pruebas con curl no lo traen
     # (en PostgreSQL varios NULL no cuentan como repetidos).
-    mensaje_id: Mapped[str | None] = mapped_column(String(100), nullable=True, unique=True)
+    mensaje_id: Mapped[str | None] = mapped_column("external_id", String(100), nullable=True, unique=True)
 
 ##Tabla de acciones pentientes
 class EstadoAccionPendiente(str, enum.Enum):
@@ -181,20 +185,30 @@ class EstadoAccionPendiente(str, enum.Enum):
     EXPIRADA = "EXPIRADA"
 
 
+# valor del enum en Python -> valor del enum en la base de Supabase
+_ESTADO_ACCION_DB = {"ESPERANDO_CONFIRMACION": "waiting", "CONFIRMADA": "confirmed",
+                     "RECHAZADA": "rejected", "EXPIRADA": "expired"}
+_ESTADO_ACLARACION_DB = {"PENDIENTE": "pending", "RESUELTA": "resolved"}
+# jsonb en Postgres; JSON genérico en SQLite (tests)
+_JSON = JSON().with_variant(JSONB(), "postgresql")
+
+
 class AccionPendiente(Base):
-    __tablename__ = "acciones_pendientes"
+    __tablename__ = "pending_actions"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    telefono: Mapped[str] = mapped_column(String(30), nullable=False)
+    telefono: Mapped[str] = mapped_column("phone", String(30), nullable=False)
     tool: Mapped[str] = mapped_column(String(50), nullable=False)
-    argumentos: Mapped[dict] = mapped_column(JSON, nullable=False)
-    mensaje_original: Mapped[str] = mapped_column(Text, nullable=False)
-    reportado_por: Mapped[str] = mapped_column(String(50), nullable=False)
+    argumentos: Mapped[dict] = mapped_column("arguments", _JSON, nullable=False)
+    mensaje_original: Mapped[str] = mapped_column("original_message", Text, nullable=False)
+    reportado_por: Mapped[str] = mapped_column("reported_by", String(50), nullable=False)
     estado: Mapped[EstadoAccionPendiente] = mapped_column(
-        Enum(EstadoAccionPendiente, name="estado_accion_pendiente"),
+        "status",
+        Enum(EstadoAccionPendiente, name="pending_action_status", create_type=False,
+             values_callable=lambda e: [_ESTADO_ACCION_DB[m.value] for m in e]),
         default=EstadoAccionPendiente.ESPERANDO_CONFIRMACION,
     )
-    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    timestamp: Mapped[datetime] = mapped_column("created_at", DateTime(timezone=True), server_default=func.now())
 
 ##Tabla de aclaraciones
 class EstadoAclaracion(str, enum.Enum):
@@ -203,16 +217,19 @@ class EstadoAclaracion(str, enum.Enum):
 
 
 class Aclaracion(Base):
-    __tablename__ = "aclaraciones"
+    __tablename__ = "clarifications"
 
-    id: Mapped[int] = mapped_column(primary_key=True)
-    telefono: Mapped[str] = mapped_column(String(30), nullable=False)
-    mensaje_original: Mapped[str] = mapped_column(Text, nullable=False)
-    pregunta_generada: Mapped[str] = mapped_column(Text, nullable=False)
-    reportado_por: Mapped[str] = mapped_column(String(50), nullable=False)
+    id: Mapped[int] = mapped_column(primary_key=True)  # es el número D12 que se dice en el chat
+    telefono: Mapped[str] = mapped_column("phone", String(30), nullable=False)
+    mensaje_original: Mapped[str] = mapped_column("original_message", Text, nullable=False)
+    pregunta_generada: Mapped[str] = mapped_column("question", Text, nullable=False)
+    reportado_por: Mapped[str] = mapped_column("reported_by", String(50), nullable=False)
     estado: Mapped[EstadoAclaracion] = mapped_column(
-        Enum(EstadoAclaracion, name="estado_aclaracion"), default=EstadoAclaracion.PENDIENTE
+        "status",
+        Enum(EstadoAclaracion, name="clarification_status", create_type=False,
+             values_callable=lambda e: [_ESTADO_ACLARACION_DB[m.value] for m in e]),
+        default=EstadoAclaracion.PENDIENTE,
     )
-    respuesta: Mapped[str | None] = mapped_column(Text, nullable=True)
-    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    resuelto_timestamp: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    respuesta: Mapped[str | None] = mapped_column("answer", Text, nullable=True)
+    timestamp: Mapped[datetime] = mapped_column("created_at", DateTime(timezone=True), server_default=func.now())
+    resuelto_timestamp: Mapped[datetime | None] = mapped_column("resolved_at", DateTime(timezone=True), nullable=True)

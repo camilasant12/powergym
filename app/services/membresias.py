@@ -39,7 +39,10 @@ def activar_membresia(
         reportado_por: str,
         mensaje_original: str,
         pago_id: int | None = None,
+        fecha_inicio: date | None = None,
 ) -> Membresia:
+    """fecha_inicio: solo cuando el mensaje dice desde cuándo empieza (pago tardío de una
+    membresía que arrancó antes). La fecha del pago sigue siendo la del mensaje."""
     tipo = obtener_tipo_membresia(db, tipo_membresia_id)
 
     ultima_membresia = (
@@ -51,7 +54,17 @@ def activar_membresia(
 
     hoy = fechas.hoy()
 
-    if ultima_membresia is None:
+    if fecha_inicio is not None:
+        if fecha_inicio > hoy:
+            raise ValueError("La fecha de inicio no puede ser futura")
+        if ultima_membresia is not None and ultima_membresia.fecha_fin >= fecha_inicio:
+            raise ValueError(
+                f"Se solapa con la membresía anterior, que termina el "
+                f"{ultima_membresia.fecha_fin.isoformat()}: una renovación empieza el día siguiente")
+        if fecha_inicio + timedelta(days=tipo.dias) < hoy:
+            raise ValueError("Con esa fecha de inicio la membresía ya estaría vencida; revísalo a mano")
+        fecha_inicio_nueva = fecha_inicio
+    elif ultima_membresia is None:
         fecha_inicio_nueva = hoy
     elif ultima_membresia.fecha_fin >= hoy:
         fecha_inicio_nueva = ultima_membresia.fecha_fin + timedelta(days=1)

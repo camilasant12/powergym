@@ -23,8 +23,15 @@ def buscar_cliente(db: Session,
     clientes = db.query(Cliente).all()
     if not clientes:
         return []
+    ids = ids_parecidos({c.id: c.nombre for c in clientes}, nombre_buscado, umbral)
+    return [c for c in clientes if c.id in ids]
 
-    nombres = {c.id: c.nombre for c in clientes}
+
+def ids_parecidos(nombres: dict, nombre_buscado: str, umbral: int = 80) -> set:
+    """Parte pura de la búsqueda (sin base de datos): {id: nombre} -> ids que coinciden.
+    La comparten la base local y Supabase, así el bot busca igual en las dos."""
+    if not nombres:
+        return set()
     resultados = process.extract(
         nombre_buscado,
         nombres,
@@ -36,17 +43,15 @@ def buscar_cliente(db: Session,
         limit=5,
     )
     # resultados: lista de (nombre_encontrado, score, cliente_id)
-    matches_id = [cliente_id for _, score, cliente_id in resultados if score >= umbral]
+    matches_id = [cid for _, score, cid in resultados if score >= umbral]
 
     # Si el nombre coincide exacto con alguien, ese es: "Iván David" no debe
     # traer también a "Juan David Ortega" (85 por compartir "David").
     # Con dos clientes de nombre idéntico vuelven los dos y sigue siendo ambiguo.
     buscado = normalizar_nombre(nombre_buscado)
     exactos = [cid for cid in matches_id if normalizar_nombre(nombres[cid]) == buscado]
-    if exactos:
-        matches_id = exactos
+    return set(exactos or matches_id)
 
-    return [c for c in clientes if c.id in matches_id]
 
 #Create a new customer. If the customer already exists, return the existing one. Otherwise, create a new one and return it.
 def crear_cliente(
@@ -70,7 +75,7 @@ def crear_cliente(
                 f"Si de verdad es un cliente nuevo, usa forzar_creacion=True."
             )
 
-    cliente = Cliente(nombre=nombre, telefono=telefono)
+    cliente = Cliente(nombre=nombre, telefono=limpiar_telefono(telefono) if telefono else None)
     db.add(cliente)
     if commit:
         db.commit()
@@ -98,7 +103,16 @@ def listar_clientes_con_estado(db: Session) -> list[dict]:
 ## Se utilza para que si se pasa un cliente que no existe, lo cree. Si se pasa un id, lo respeta. Si se pasa un nombre, 
 #busca y si no existe lo crea. Devuelve el id del cliente final para que siga con el proceso de registrar pago.
 
-def asegurar_cliente(db: Session, cliente_id: int | None, cliente_nombre: str | None) -> int | None:
+def limpiar_telefono(telefono) -> str | None:
+    """Deja solo dígitos; si quedan menos de 7 no es un teléfono y se descarta."""
+    if telefono is None:
+        return None
+    digitos = "".join(c for c in str(telefono) if c.isdigit())
+    return digitos if len(digitos) >= 7 else None
+
+
+def asegurar_cliente(db: Session, cliente_id: int | None, cliente_nombre: str | None,
+                     telefono: str | None = None) -> int | None:
     """El id manda. Solo si no hay id pero sí nombre: busca y, si no existe, crea (sin commit)."""
     if cliente_id is not None or not cliente_nombre:
         return cliente_id
@@ -108,4 +122,4 @@ def asegurar_cliente(db: Session, cliente_id: int | None, cliente_nombre: str | 
     if len(encontrados) > 1:
         raise ValueError(f"Hay varios clientes parecidos a '{cliente_nombre}': "
                          f"{[c.nombre for c in encontrados]}. Indica el id.")
-    return crear_cliente(db, cliente_nombre, commit=False).id
+    return crear_cliente(db, cliente_nombre, telefono=limpiar_telefono(telefono), commit=False).id

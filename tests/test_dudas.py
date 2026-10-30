@@ -131,3 +131,15 @@ def test_con_confirmacion_apagada_la_duda_se_resuelve_y_registra_directo(db, mon
     assert llamadas == ["registrar_pago"]
     assert a.estado == EstadoAclaracion.RESUELTA
     assert r["mensaje_bot"] == f"✅ D{a.id} resuelta."
+
+
+def test_desde_el_dashboard_la_duda_se_registra_directo_aunque_la_confirmacion_este_prendida(db, monkeypatch):
+    monkeypatch.setenv("CONFIRMAR_ACCIONES", "true")
+    llamadas = []
+    monkeypatch.setattr(confirmaciones, "ejecutar_tool", lambda db, tool, args, mensaje_original: llamadas.append(tool) or {"ok": True})
+    a = _duda(db)
+    monkeypatch.setattr(agente, "procesar_respuesta_aclaracion", lambda db, aclaracion, texto, reportado_por: _accion_resuelta())
+    r = agente.resolver_duda(db, a.id, "50 mil mensualidad", TEL, "Guillén", forzar_directo=True)
+    db.refresh(a)
+    assert llamadas == ["registrar_pago"] and a.estado == EstadoAclaracion.RESUELTA
+    assert r["status"] == "accion_ejecutada"

@@ -1,10 +1,9 @@
 # app/services/comandos.py
 from enum import Enum
-from app.services.reportes import generar_reporte_dia, get_cierre_diario
+from app.services.reportes import generar_reporte_dia
+from app.services.gym import get_cierre_diario, listar_clientes_con_deudas, obtener_membresias_por_vencer
 from app.services.aclaraciones import formatear_resumen_diario, get_aclaraciones_pendientes_del_dia
-from app.services.deudas import listar_clientes_con_deudas
 from app.services.pagos import get_pagos_pendientes_aclaracion
-from app.services.membresias import obtener_membresias_por_vencer
 
 class ComandoConocido(str, Enum):
     CIERRE = "cierre"
