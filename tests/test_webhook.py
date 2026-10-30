@@ -68,7 +68,7 @@ def test_webhook_guarda_mensaje_raw(monkeypatch):
 
     assert response.status_code == 200
     # "respuesta" es el texto que el gateway escribe en el grupo
-    assert response.json() == {"status": "consulta_resuelta", "resultado": "ok", "respuesta": "ok"}
+    assert response.json() == {"status": "consulta_resuelta", "resultado": "ok", "respuesta": "ok", "reaccion": None}
 
 
 def test_webhook_ignora_mensaje_duplicado(monkeypatch):
@@ -246,7 +246,7 @@ def test_responder_una_duda_por_su_numero(monkeypatch):
     assert primera["respuesta"] == "D1 sigue pendiente: ¿Y el concepto?"
     assert tras_primera == EstadoAclaracion.PENDIENTE
     assert segunda["status"] == "esperando_confirmacion" and "¿Confirmas?" in segunda["respuesta"]
-    assert tras_segunda == EstadoAclaracion.RESUELTA
+    assert tras_segunda == EstadoAclaracion.PENDIENTE      # se cierra al confirmar la propuesta, no antes
     assert "No encuentro la duda D77" in inexistente["respuesta"]
 
 

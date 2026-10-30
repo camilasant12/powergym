@@ -26,7 +26,7 @@ from evals.casos_evaluacion import CASOS
 from evals.casos_generalizacion import CASOS_GENERALIZACION
 from evals.casos_clientes_lotes import CASOS_CLIENTES_LOTES
 from evals.casos_ignorar import CASOS_IGNORAR
-from app.models.models import Cliente
+from app.services import gym
 from app.services.clientes import normalizar_nombre
 
 ARCHIVO_RESULTADO = Path(__file__).parent / "ultimo_resultado.json"
@@ -74,8 +74,8 @@ def verificar_clientes(db, caso, resultado: dict) -> str | None:
     for a in acciones:
         args = a["argumentos"]
         if args.get("cliente_id"):
-            cliente = db.get(Cliente, args["cliente_id"])
-            asignados.append((cliente.nombre if cliente else f"id {args['cliente_id']}", False))
+            nombre = gym.nombre_cliente(db, args["cliente_id"])      # local o Supabase, según GYM_BACKEND
+            asignados.append((nombre or f"id {args['cliente_id']}", False))
         elif args.get("cliente_nombre"):
             asignados.append((args["cliente_nombre"], True))
 

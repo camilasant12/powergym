@@ -118,8 +118,8 @@ def test_contestar_sin_numero_resuelve_la_duda(sqlite_app, monkeypatch):
     monkeypatch.setattr(agente, "formatear_confirmacion", lambda *a, **k: "Voy a registrar... ¿Confirmas? (sí/no)")
     r = TestClient(app).post("/webhook", json=_payload("Sharith Sáenz", "w1")).json()
     with sqlite_app() as db:
-        d = db.query(Aclaracion).one()
-        assert d.estado == EstadoAclaracion.RESUELTA and d.respuesta == "Sharith Sáenz"
+        # la duda se cierra al confirmar la propuesta, no al contestarla
+        assert db.query(Aclaracion).one().estado == EstadoAclaracion.PENDIENTE
     assert textos == ["Sharith Sáenz"] and r["status"] == "esperando_confirmacion"
 
 

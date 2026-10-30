@@ -111,6 +111,81 @@ def aclaracion_para_respuesta_implicita(db: Session, telefono: str,
     return recientes[0] if len(recientes) == 1 else None
 
 
+def _normalizar(texto: str) -> str:
+    return " ".join((texto or "").split()).casefold()
+
+
+_NUMEROS_D = re.compile(r"\bD(\d+)\b")
+
+
+def dudas_de_la_cita(db: Session, texto_citado: str | None) -> list[Aclaracion]:
+    """
+    Dudas ABIERTAS a las que responde alguien que citó un mensaje en WhatsApp:
+      - si el citado trae números D<n> (la pregunta del bot): esas dudas;
+      - si no, las dudas que salieron de ese mismo mensaje (se citó el reporte original).
+    Vacía si el texto no corresponde a ninguna duda abierta.
+    """
+    if not texto_citado:
+        return []
+    abiertas = db.query(Aclaracion).filter_by(estado=EstadoAclaracion.PENDIENTE).order_by(Aclaracion.id).all()
+    ids = {int(n) for n in _NUMEROS_D.findall(texto_citado)}
+    if ids:
+        return [a for a in abiertas if a.id in ids]
+    objetivo = _normalizar(texto_citado)
+    # una duda guarda solo el fragmento dudoso del reporte: basta con que esté dentro de lo citado
+    return [a for a in abiertas if _normalizar(a.mensaje_original) and _normalizar(a.mensaje_original) in objetivo]
+
+
+# Verbos de reporte: con uno de estos el mensaje es un reporte nuevo, no la respuesta a una pregunta.
+_VERBOS_DE_REPORTE = re.compile(
+    r"\b(pag[oó]|pagaron|pago|abon[oó]|abonaron|abono|debe|deben|deb[ií]a|deuda|compr[oó]|vend[ií]|vendieron|registr\w*)\b",
+    re.IGNORECASE)
+
+
+_RESPUESTA_CON_CONCEPTO = re.compile(
+    r"^\s*(?:es\s+|fue\s+|era\s+)?(?:un\s+|una\s+)?(?:abono|pag[oó]|pago|deuda|debe)\b", re.IGNORECASE)
+
+
+def parece_respuesta(texto: str) -> bool:
+    """
+    ¿Este mensaje (sin número de duda y sin cita) puede ser la respuesta a la pregunta del bot? Una
+    respuesta es corta, de una línea y no cuenta un pago, abono o deuda: eso es un reporte nuevo.
+    """
+    t = (texto or "").strip()
+    if not t or "\n" in t or len(t.split()) > 12:
+        return False
+    if _VERBOS_DE_REPORTE.search(t) is None:
+        return True
+    # «Abono a su deuda», «Pagó mensualidad», «Fue un abono»: empiezan con el concepto y no traen
+    # montos ni un nombre antes: es la respuesta a «¿qué concepto?», no un reporte nuevo
+    return bool(_RESPUESTA_CON_CONCEPTO.match(t)) and not re.search(r"\d", t)
+
+
+def aclaraciones_para_respuesta_implicita(db: Session, telefono: str,
+                                          ahora: datetime | None = None) -> list[Aclaracion]:
+    """
+    Dudas a las que probablemente responde un mensaje SIN D<n> ni cita: las abiertas de esta persona
+    preguntadas dentro de la ventana. Una sola, o varias que salieron juntas del mismo reporte
+    (creadas con menos de 2 minutos de diferencia). Si son de reportes distintos, no se adivina: lista vacía.
+    """
+    if not preguntar_dudas():
+        return []
+    ahora = ahora or datetime.now(timezone.utc)
+    limite = ahora - timedelta(minutes=ventana_respuesta_minutos())
+
+    def _utc(ts):
+        return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+
+    recientes = sorted(
+        (a for a in db.query(Aclaracion).filter_by(telefono=telefono, estado=EstadoAclaracion.PENDIENTE).all()
+         if _utc(a.timestamp) >= limite),
+        key=lambda a: a.id)
+    if len(recientes) <= 1:
+        return recientes
+    juntas = (_utc(recientes[-1].timestamp) - _utc(recientes[0].timestamp)) <= timedelta(minutes=2)
+    return recientes if juntas else []
+
+
 # "D12 50 mil mensualidad" / "d12: 50 mil". Sin espacio entre la D y el número, para no
 # confundirlo con charla normal.
 _RESPUESTA_DUDA = re.compile(r"^\s*d(\d+)\b[\s:.,;\-–]*(.*)$", re.IGNORECASE | re.DOTALL)

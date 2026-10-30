@@ -116,8 +116,35 @@ def test_al_resolverse_la_duda_queda_resuelta_y_se_pide_confirmacion(db, monkeyp
     monkeypatch.setattr(agente, "formatear_confirmacion", lambda *a, **k: "Voy a registrar... ¿Confirmas? (sí/no)")
     r = agente.resolver_duda(db, a.id, "50 mil mensualidad", TEL, "Guillén")
     db.refresh(a)
-    assert a.estado == EstadoAclaracion.RESUELTA and a.respuesta == "50 mil mensualidad"
+    # con sí/no de por medio, la duda se cierra al CONFIRMAR, no antes
+    assert a.estado == EstadoAclaracion.PENDIENTE
     assert r["status"] == "esperando_confirmacion"
+    monkeypatch.setattr(confirmaciones, "ejecutar_tool", lambda db, tool, args, mensaje_original: {"ok": True})
+    confirmaciones.procesar_respuesta_confirmacion(db, TEL, "sí")
+    db.refresh(a)
+    assert a.estado == EstadoAclaracion.RESUELTA and a.respuesta == "50 mil mensualidad"
+
+
+def test_si_se_rechaza_la_propuesta_la_duda_sigue_pendiente(db, monkeypatch):
+    a = _duda(db)
+    monkeypatch.setattr(agente, "procesar_respuesta_aclaracion", lambda db, aclaracion, texto, reportado_por: _accion_resuelta())
+    monkeypatch.setattr(agente, "formatear_confirmacion", lambda *a, **k: "¿Confirmas? (sí/no)")
+    agente.resolver_duda(db, a.id, "50 mil mensualidad", TEL, "Guillén")
+    r = confirmaciones.procesar_respuesta_confirmacion(db, TEL, "no")
+    db.refresh(a)
+    assert r["tipo"] == "rechazada" and r["duda_id"] == a.id
+    assert a.estado == EstadoAclaracion.PENDIENTE
+
+
+def test_la_marca_de_la_duda_no_llega_a_la_herramienta(db, monkeypatch):
+    a = _duda(db)
+    monkeypatch.setattr(agente, "procesar_respuesta_aclaracion", lambda db, aclaracion, texto, reportado_por: _accion_resuelta())
+    monkeypatch.setattr(agente, "formatear_confirmacion", lambda *a, **k: "¿Confirmas? (sí/no)")
+    recibidos = []
+    monkeypatch.setattr(confirmaciones, "ejecutar_tool", lambda db, tool, args, mensaje_original: recibidos.append(args) or {})
+    agente.resolver_duda(db, a.id, "50 mil mensualidad", TEL, "Guillén")
+    confirmaciones.procesar_respuesta_confirmacion(db, TEL, "sí")
+    assert "_duda" not in recibidos[0]
 
 
 def test_con_confirmacion_apagada_la_duda_se_resuelve_y_registra_directo(db, monkeypatch):

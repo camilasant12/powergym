@@ -1,11 +1,12 @@
 # app/services/confirmaciones.py
 import os
+import re
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
 from app.models.models import AccionPendiente, EstadoAccionPendiente
-from app.services.agente_tools import ejecutar_tool
-from app.services.aclaraciones import guardar_dudas
+from app.services.agente_tools import describir_accion, ejecutar_tool
+from app.services.aclaraciones import formatear_preguntas, guardar_dudas, preguntar_dudas
 
 def confirmar_acciones() -> bool:
     """
@@ -26,18 +27,30 @@ PALABRAS_CONFIRMACION_ADMIN = {"si", "sí", "confirmo"}
 PALABRAS_RECHAZO_ADMIN = {"no", "cancela", "cancelar"}
 
 
+# Si la propuesta nació de responder una duda, aquí se guarda cuál: la duda solo se da por resuelta
+# cuando la propuesta se confirma (si se rechaza, sigue pendiente).
+MARCA_DUDA = "_duda"
+
+
+def _sin_marca_de_duda(argumentos: dict) -> dict:
+    return {k: v for k, v in argumentos.items() if k != MARCA_DUDA}
+
+
+def _resolver_duda_de(db: Session, accion: AccionPendiente) -> None:
+    duda = (accion.argumentos or {}).get(MARCA_DUDA)
+    if duda:
+        from app.services.aclaraciones import resolver_aclaracion
+        from app.models.models import Aclaracion, EstadoAclaracion
+        for id_duda in [duda["id"], *duda.get("otras", [])]:
+            a = db.get(Aclaracion, id_duda)
+            if a is not None and a.estado == EstadoAclaracion.PENDIENTE:
+                resolver_aclaracion(db, id_duda, respuesta=duda.get("respuesta") or "")
+
+
 def guardar_accion_pendiente(db: Session, telefono: str, tool: str, argumentos: dict,
                                mensaje_original: str, reportado_por: str) -> AccionPendiente:
-    # Si ya había una pendiente sin resolver para este número, la marcamos expirada --
-    # solo la más reciente es válida, para no confirmar por error una acción vieja.
-    pendientes_previas = (
-        db.query(AccionPendiente)
-        .filter_by(telefono=telefono, estado=EstadoAccionPendiente.ESPERANDO_CONFIRMACION)
-        .all()
-    )
-    for p in pendientes_previas:
-        p.estado = EstadoAccionPendiente.EXPIRADA
-
+    # Pueden convivir varias propuestas de la misma persona (3 reportes seguidos): cada una conserva su
+    # texto y vence sola a los ACCION_PENDIENTE_MINUTOS. Un «sí» sin cita las confirma todas; con cita, una.
     accion = AccionPendiente(
         telefono=telefono, tool=tool, argumentos=argumentos,
         mensaje_original=mensaje_original, reportado_por=reportado_por,
@@ -48,58 +61,215 @@ def guardar_accion_pendiente(db: Session, telefono: str, tool: str, argumentos: 
     return accion
 
 
-def hay_accion_pendiente(db: Session, telefono: str) -> AccionPendiente | None:
+def minutos_vigencia() -> int:
+    """Cuánto espera una propuesta el sí/no de quien la reportó (ACCION_PENDIENTE_MINUTOS, 30 por defecto)."""
+    try:
+        return int(os.getenv("ACCION_PENDIENTE_MINUTOS", "30"))
+    except ValueError:
+        return 30
+
+
+def _utc(ts: datetime) -> datetime:
+    return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+
+
+def expirar_vencidas(db: Session, telefono: str, ahora: datetime | None = None) -> list[AccionPendiente]:
+    """
+    Marca EXPIRADA las propuestas de este número que llevan más de ACCION_PENDIENTE_MINUTOS esperando
+    el sí/no, y las devuelve. Sin esto, un «ok» de charla horas después confirmaría un pago viejo.
+    """
+    ahora = ahora or datetime.now(timezone.utc)
+    limite = ahora - timedelta(minutes=minutos_vigencia())
+    vencidas = [
+        a for a in db.query(AccionPendiente)
+        .filter_by(telefono=telefono, estado=EstadoAccionPendiente.ESPERANDO_CONFIRMACION).all()
+        if _utc(a.timestamp) < limite
+    ]
+    for a in vencidas:
+        a.estado = EstadoAccionPendiente.EXPIRADA
+    if vencidas:
+        db.commit()
+    return vencidas
+
+
+def acciones_pendientes(db: Session, telefono: str, ahora: datetime | None = None) -> list[AccionPendiente]:
+    """Las propuestas vigentes de este número, de la más vieja a la más nueva (las vencidas se descartan)."""
+    expirar_vencidas(db, telefono, ahora)
     return (
         db.query(AccionPendiente)
         .filter_by(telefono=telefono, estado=EstadoAccionPendiente.ESPERANDO_CONFIRMACION)
-        .order_by(AccionPendiente.timestamp.desc())
-        .first()
+        .order_by(AccionPendiente.id)
+        .all()
     )
 
 
+def hay_accion_pendiente(db: Session, telefono: str, ahora: datetime | None = None) -> AccionPendiente | None:
+    """La propuesta vigente más reciente de este número, si la hay."""
+    pendientes = acciones_pendientes(db, telefono, ahora)
+    return pendientes[-1] if pendientes else None
+
+
+def _normalizar(texto: str) -> str:
+    return " ".join((texto or "").split()).casefold()
+
+
+def _descripciones(db: Session, accion: AccionPendiente) -> list[str]:
+    if accion.tool == "lote":
+        return [describir_accion(a["tool"], a["argumentos"], db) for a in accion.argumentos["acciones"]]
+    return [describir_accion(accion.tool, _sin_marca_de_duda(accion.argumentos), db)]
+
+
+def acciones_de_la_cita(db: Session, telefono: str, texto_citado: str | None) -> list[AccionPendiente]:
+    """
+    Propuestas pendientes de esta persona a las que responde su mensaje cuando CITÓ otro mensaje en
+    WhatsApp: el aviso del bot que la contiene, o el reporte original del que salió. Vacía si no coincide.
+    """
+    if not texto_citado:
+        return []
+    objetivo = _normalizar(texto_citado)
+    encontradas = []
+    for a in acciones_pendientes(db, telefono):
+        if _normalizar(a.mensaje_original) == objetivo or any(_normalizar(d) in objetivo for d in _descripciones(db, a)):
+            encontradas.append(a)
+    return encontradas
+
+
+def _dudas_abiertas_de(db: Session, accion: AccionPendiente) -> list:
+    from app.models.models import Aclaracion, EstadoAclaracion
+    ids = (accion.argumentos or {}).get("dudas_ids") or []
+    abiertas = [db.get(Aclaracion, i) for i in ids]
+    return [a for a in abiertas if a is not None and a.estado == EstadoAclaracion.PENDIENTE]
+
+
+# «No, solo la mensualidad era de Camila»: un no que trae la corrección. Hace falta un signo después del
+# «no» para no confundirlo con charla ("no entiendo", "no sé").
+_RECHAZO_CON_CORRECCION = re.compile(r"^\s*no\s*[,.:;!\-–]+\s*(?P<correccion>\S.*)$", re.IGNORECASE | re.DOTALL)
+
+
+def _describir_propuesta(db: Session, accion: AccionPendiente) -> str:
+    if accion.tool == "lote":
+        return "; ".join(describir_accion(a["tool"], a["argumentos"], db) for a in accion.argumentos["acciones"])
+    return describir_accion(accion.tool, _sin_marca_de_duda(accion.argumentos), db)
+
+
+def rechazar_con_correccion(db: Session, telefono: str, texto: str,
+                            accion: AccionPendiente | None = None) -> str | None:
+    """
+    Si esta persona tiene una propuesta esperando sí/no y escribe «No, <corrección>»: la propuesta se
+    cancela YA (que un «sí» posterior no confirme algo que ya corrigieron) y se devuelve el texto para
+    reinterpretar: mensaje original + lo que se había entendido + la corrección. Sin corrección o sin
+    propuesta pendiente, devuelve None y todo sigue como siempre.
+    """
+    m = _RECHAZO_CON_CORRECCION.match(texto)
+    if not m:
+        return None
+    accion = accion or hay_accion_pendiente(db, telefono)
+    if accion is None:
+        return None
+    if _dudas_abiertas_de(db, accion):
+        # «No. cliente nueva» con una duda abierta de ESE reporte es la respuesta a la duda, no un rechazo
+        return None
+    descripcion = _describir_propuesta(db, accion)
+    accion.estado = EstadoAccionPendiente.RECHAZADA
+    db.commit()
+    return (f"Mensaje original: \"{accion.mensaje_original}\"\n"
+            f"Propuesta rechazada: {descripcion}\n"
+            f"Corrección recibida: \"{m.group('correccion').strip()}\"")
+
+
+def _confirmar_una(db: Session, accion: AccionPendiente, telefono: str) -> dict:
+    if accion.tool == "lote":
+        return _ejecutar_lote(db, accion, telefono)
+
+    accion_id = accion.id
+    try:
+        resultado = ejecutar_tool(
+            db, accion.tool, _sin_marca_de_duda(accion.argumentos), mensaje_original=accion.mensaje_original
+        )
+    except Exception as e:
+        # Si no se pudo registrar, hay que decirlo: el webhook traga los ValueError como
+        # "ignored" y el equipo creería que el pago quedó. La acción se descarta para que
+        # un "ok" posterior no la reintente por sorpresa.
+        db.rollback()
+        fallida = db.get(AccionPendiente, accion_id)
+        fallida.estado = EstadoAccionPendiente.EXPIRADA
+        db.commit()
+        return {"tipo": "error", "mensaje_bot": (
+            f"⚠️ No pude registrar eso ({e}). Repórtalo de nuevo o corrígelo en el dashboard.")}
+    accion.estado = EstadoAccionPendiente.CONFIRMADA
+    db.commit()
+    _resolver_duda_de(db, accion)
+    return {"tipo": "ejecutada", "resultado": resultado}
+
+
+def _rechazar_una(db: Session, accion: AccionPendiente) -> dict:
+    accion.estado = EstadoAccionPendiente.RECHAZADA
+    db.commit()
+    # las dudas que esta propuesta trajo aparte ya no tienen sentido: el reporte se descartó
+    from app.services.aclaraciones import resolver_aclaracion
+    for duda in _dudas_abiertas_de(db, accion):
+        resolver_aclaracion(db, duda.id, respuesta="(propuesta rechazada)")
+    # la duda de la que salió esta propuesta NO se da por resuelta: sigue pendiente
+    duda = (accion.argumentos or {}).get(MARCA_DUDA)
+    return {"tipo": "rechazada", "duda_id": duda["id"] if duda else None}
+
+
+def _confirmar_varias(db: Session, acciones: list[AccionPendiente], telefono: str) -> dict:
+    """Un «sí» a varias propuestas pendientes: se confirman todas, en orden, y se responde con un solo resumen."""
+    lineas, resultados = [], []
+    registradas = fallidas = 0
+    for accion in acciones:
+        descripcion = "; ".join(_descripciones(db, accion))     # antes de ejecutar: después puede cambiar
+        r = _confirmar_una(db, accion, telefono)
+        if r["tipo"] == "error":
+            fallidas += 1
+            lineas.append(f"⚠️ {descripcion}: {r['mensaje_bot']}")
+            continue
+        resultados.append(r["resultado"])
+        if accion.tool == "lote":
+            registradas += r["registradas"]
+            fallidas += r["fallidas"]
+            lineas.append(r["mensaje_bot"])
+        else:
+            registradas += 1
+            lineas.append(f"✅ {descripcion}")
+    return {"tipo": "ejecutada", "resultado": resultados, "registradas": registradas, "fallidas": fallidas,
+            "mensaje_bot": f"Listo: {registradas} operaciones registradas.\n" + "\n".join(lineas)}
+
+
 def procesar_respuesta_confirmacion(db: Session, telefono: str, texto: str,
-                                    accion: AccionPendiente | None = None) -> dict:
+                                    accion: AccionPendiente | None = None,
+                                    acciones: list[AccionPendiente] | None = None) -> dict:
     """
     Se llama SOLO cuando ya se confirmó que hay una acción pendiente para este
     número. Interpreta la respuesta como sí/no y actúa en consecuencia.
     `accion` solo se pasa cuando el admin responde por otra persona (ver abajo).
+    `acciones`: las propuestas a las que se refiere (cuando citó una); sin eso, todas las vigentes de esta persona.
     """
-    accion = accion or hay_accion_pendiente(db, telefono)
+    if accion is not None:
+        lista = [accion]
+    else:
+        lista = list(acciones) if acciones else acciones_pendientes(db, telefono)
+    if not lista:
+        return {"tipo": "no_es_respuesta"}
     texto_normalizado = texto.strip().lower()
 
     if texto_normalizado in PALABRAS_CONFIRMACION:
-        if accion.tool == "lote":
-            return _ejecutar_lote(db, accion, telefono)
-        
-        accion_id = accion.id
-        try:
-            resultado = ejecutar_tool(
-                db, accion.tool, accion.argumentos, mensaje_original=accion.mensaje_original
-            )
-        except Exception as e:
-            # Si no se pudo registrar, hay que decirlo: el webhook traga los ValueError como
-            # "ignored" y el equipo creería que el pago quedó. La acción se descarta para que
-            # un "ok" posterior no la reintente por sorpresa.
-            db.rollback()
-            fallida = db.get(AccionPendiente, accion_id)
-            fallida.estado = EstadoAccionPendiente.EXPIRADA
-            db.commit()
-            return {"tipo": "error", "mensaje_bot": (
-                f"⚠️ No pude registrar eso ({e}). Repórtalo de nuevo o corrígelo en el dashboard.")}
-        accion.estado = EstadoAccionPendiente.CONFIRMADA
-        db.commit()
-        return {"tipo": "ejecutada", "resultado": resultado}
+        if len(lista) == 1:
+            return _confirmar_una(db, lista[0], telefono)
+        return _confirmar_varias(db, lista, telefono)
 
     elif texto_normalizado in PALABRAS_RECHAZO:
-        accion.estado = EstadoAccionPendiente.RECHAZADA
-        db.commit()
-        return {"tipo": "rechazada"}
+        resultados = [_rechazar_una(db, a) for a in lista]
+        duda_id = next((r["duda_id"] for r in resultados if r["duda_id"]), None)
+        return {"tipo": "rechazada", "duda_id": duda_id, "cantidad": len(lista)}
 
     else:
         # No fue ni sí ni no -- probablemente es una corrección o un mensaje nuevo,
         # no una respuesta a la confirmación. La dejamos pendiente y tratamos esto
         # como un mensaje nuevo normal.
         return {"tipo": "no_es_respuesta"}
+
 
 def acciones_pendientes_de_otros(db: Session, telefono_admin: str,
                                  ahora: datetime | None = None) -> list[AccionPendiente]:
@@ -164,8 +334,14 @@ def _ejecutar_lote(db: Session, accion: AccionPendiente, telefono: str) -> dict:
             db.rollback()   # un ítem que falla no arrastra a los demás
             resultados.append({"tool": item["tool"], "ok": False, "error": str(e)})
 
+    registradas = sum(r["ok"] for r in resultados)
+    if registradas:
+        _resolver_duda_de(db, accion)      # si todo falló, la duda de la que salió sigue pendiente
     dudas = accion.argumentos.get("dudas", [])
-    partes = [f"Listo: {sum(r['ok'] for r in resultados)} operaciones registradas."]
+    partes = [f"Listo: {registradas} operaciones registradas."]
+    abiertas = _dudas_abiertas_de(db, accion)      # las que se mostraron junto con la propuesta
+    if abiertas:
+        partes.append("Siguen abiertas: " + ", ".join(f"D{a.id}" for a in abiertas) + ".")
     fallidas = [r for r in resultados if not r["ok"]]
     if fallidas:
         partes.append(f"No pude registrar {len(fallidas)}: " + "; ".join(f"{r['tool']} ({r['error']})" for r in fallidas))
@@ -177,7 +353,11 @@ def _ejecutar_lote(db: Session, accion: AccionPendiente, telefono: str) -> dict:
         creadas = guardar_dudas(db, telefono=telefono, dudas=dudas, reportado_por=accion.reportado_por)
         ids_dudas = [a.id for a in creadas]
         etiquetas = ", ".join(f"D{i}" for i in ids_dudas)
-        partes.append(f"Quedan {len(ids_dudas)} {'duda' if len(ids_dudas) == 1 else 'dudas'} "
-                      f"para el reporte de la noche ({etiquetas}).")
+        if preguntar_dudas():
+            # igual que cualquier duda: se pregunta al momento y se puede contestar sin número unos minutos
+            partes.append("\n" + formatear_preguntas(creadas))
+        else:
+            partes.append(f"Quedan {len(ids_dudas)} {'duda' if len(ids_dudas) == 1 else 'dudas'} "
+                          f"para el reporte de la noche ({etiquetas}).")
     return {"tipo": "ejecutada", "resultado": resultados, "mensaje_bot": " ".join(partes),
-            "fallidas": len(fallidas), "dudas_ids": ids_dudas}
+            "fallidas": len(fallidas), "registradas": registradas, "dudas_ids": ids_dudas}

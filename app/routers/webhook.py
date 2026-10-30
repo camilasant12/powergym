@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 import json
+import re
 import os
 
 from fastapi import APIRouter, Depends, Request, HTTPException, Query
@@ -9,9 +10,14 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.services.comandos import detectar_comando, ejecutar_comando
 from app.services.mensajes import guardar_mensaje_raw, mensaje_ya_procesado
-from app.services.confirmaciones import hay_accion_pendiente, procesar_respuesta_confirmacion, procesar_confirmacion_admin
+from app.services.confirmaciones import (
+    PALABRAS_CONFIRMACION, acciones_de_la_cita, acciones_pendientes, expirar_vencidas, minutos_vigencia,
+    procesar_respuesta_confirmacion, procesar_confirmacion_admin, rechazar_con_correccion,
+)
 from app.services.agente import manejar_resultado_agente, procesar_mensaje_con_agente, resolver_duda
-from app.services.aclaraciones import aclaracion_para_respuesta_implicita, detectar_respuesta_duda
+from app.services.aclaraciones import (
+    aclaraciones_para_respuesta_implicita, detectar_respuesta_duda, dudas_de_la_cita, parece_respuesta,
+)
 from app.services.anulaciones import detectar_anulacion, manejar_anulacion
 from app.services.detalle_pago import detectar_consulta_pago, describir_pago
 from app.services.whatsapp import (
@@ -26,6 +32,30 @@ router = APIRouter(
 VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN")
 
 
+_SI_SOLO = re.compile(r"^[\s¡!.,]*(?P<palabra>[a-záéíóú]+)[\s¡!.,]*$", re.IGNORECASE)
+
+
+def _separar_confirmacion(texto: str) -> tuple[str, str] | None:
+    """
+    «Si\nY Juan David es un cliente nuevo»: una primera línea que es solo un sí, y más texto debajo.
+    Devuelve ("sí", "<el resto>") o None. Un «ok, entendido» o un sí con texto en la misma línea NO cuenta.
+    """
+    primera, _, resto = texto.partition("\n")
+    m = _SI_SOLO.match(primera)
+    if not m or not resto.strip() or m.group("palabra").lower() not in PALABRAS_CONFIRMACION:
+        return None
+    return "sí", resto.strip()
+
+
+def _unir_previo(previo: str | None, resultado: dict) -> dict:
+    """Si el mensaje traía un sí + otra cosa, primero va lo que respondió el sí y después la respuesta a lo demás."""
+    if not previo:
+        return resultado
+    resultado = resultado if "respuesta" in resultado else _con_respuesta(resultado)
+    extras = [t for t in [resultado.get("respuesta"), *(resultado.get("respuesta_extra") or [])] if t]
+    return {**resultado, "respuesta": previo, "respuesta_extra": extras, "reaccion": None}
+
+
 def _con_respuesta(resultado: dict) -> dict:
     """Agrega 'respuesta': el texto que el bot debe escribir en el chat (None = no decir nada).
     El gateway de WhatsApp lee solo este campo."""
@@ -33,7 +63,12 @@ def _con_respuesta(resultado: dict) -> dict:
     if texto is None and resultado.get("status") == "consulta_resuelta":
         contenido = resultado.get("resultado")
         texto = contenido if isinstance(contenido, str) else None
-    return {**resultado, "respuesta": texto}
+    # sin texto que escribir, el bot reacciona al mensaje: ✅ se registró, ❓ quedó una duda
+    reaccion = None
+    if texto is None:
+        reaccion = {"accion_ejecutada": "✅", "ambigua_guardada": "❓"}.get(resultado.get("status"))
+    extra = [t for t in (resultado.get("mensajes_extra") or []) if t]
+    return {**resultado, "respuesta": texto, "reaccion": reaccion, **({"respuesta_extra": extra} if extra else {})}
 
 
 @router.get("")
@@ -56,7 +91,10 @@ async def recibir_mensaje(
     request: Request,
     db: Session = Depends(get_db),
 ):
-    data = await request.json()
+    try:
+        data = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="El cuerpo no es un JSON válido")
 
     try:
         value = data["entry"][0]["changes"][0]["value"]
@@ -115,6 +153,8 @@ async def recibir_mensaje(
         if tipo == "text":
             # en pagos, deudas y eventos queda el nombre (Guillén, Betty, Nana), no el número
             reportado_por = nombre_del_equipo(telefono)
+            # si respondió citando un mensaje de WhatsApp, el texto de ese mensaje
+            citado = (mensaje_whatsapp.get("context") or {}).get("text")
 
             # 1. ¿Es la respuesta a una duda? ("D12 50 mil mensualidad") -- se responde por número,
             #    nunca "el siguiente mensaje de esa persona": en un grupo eso se confundiría con charla.
@@ -128,17 +168,53 @@ async def recibir_mensaje(
                 return _con_respuesta(resultado_final)
 
             # 2. ¿Hay una acción esperando confirmación (sí/no)?
-            accion_pendiente = hay_accion_pendiente(db, telefono)
+            vencidas = expirar_vencidas(db, telefono)
+            pendientes = acciones_pendientes(db, telefono)
+            accion_pendiente = pendientes[-1] if pendientes else None
+            if (accion_pendiente is None and vencidas
+                    and contenido.strip().lower() in PALABRAS_CONFIRMACION):
+                # un «sí» tardío no registra nada: se avisa para que lo reporten de nuevo
+                return {"status": "accion_vencida", "respuesta": (
+                    f"⏰ Esa propuesta venció (más de {minutos_vigencia()} min sin respuesta) y no registré nada. "
+                    "Si era un pago real, repórtalo de nuevo.")}
+            previo = None
             if accion_pendiente is not None:
-                resultado_confirmacion = procesar_respuesta_confirmacion(db, telefono, contenido)
+                separado = _separar_confirmacion(contenido)
+                if separado is not None:
+                    # «Si» en la primera línea y más texto debajo: se confirma y el resto se procesa como mensaje nuevo
+                    citadas_si = acciones_de_la_cita(db, telefono, citado)
+                    r = procesar_respuesta_confirmacion(db, telefono, separado[0], acciones=citadas_si or None)
+                    previo = (r.get("mensaje_bot") or "✅ Registrado.") if r["tipo"] in ("ejecutada", "error") else None
+                    print(f"CONFIRMADA CON TEXTO ADICIONAL: {r['tipo']}")
+                    contenido = separado[1]
+                    accion_pendiente = None
+            if accion_pendiente is not None:
+                # «No, <corrección>»: se cancela la propuesta y se reinterpreta con la corrección
+                citadas = acciones_de_la_cita(db, telefono, citado)
+                correccion = rechazar_con_correccion(db, telefono, contenido,
+                                                     accion=citadas[-1] if citadas else accion_pendiente)
+                if correccion is not None:
+                    print("PROPUESTA RECHAZADA CON CORRECCIÓN")
+                    resultado_agente = procesar_mensaje_con_agente(db, correccion, reportado_por=reportado_por)
+                    resultado_final = manejar_resultado_agente(
+                        db, resultado_agente, telefono=telefono, contenido=correccion, reportado_por=reportado_por
+                    )
+                    return _con_respuesta(resultado_final)
+                # sin cita, el sí/no vale para todas las propuestas pendientes; citando una, solo para esa
+                resultado_confirmacion = procesar_respuesta_confirmacion(
+                    db, telefono, contenido, acciones=citadas or None)
                 if resultado_confirmacion["tipo"] == "ejecutada":
                     print(f"ACCIÓN CONFIRMADA Y EJECUTADA: {resultado_confirmacion['resultado']}")
                     # un lote trae su propio mensaje (incluida la pregunta por lo dudoso)
+                    if resultado_confirmacion.get("fallidas") and not resultado_confirmacion.get("registradas"):
+                        return {"status": "error_registro", "respuesta": resultado_confirmacion["mensaje_bot"]}
                     return {"status": "accion_ejecutada",
                             "respuesta": resultado_confirmacion.get("mensaje_bot") or "✅ Registrado."}
                 elif resultado_confirmacion["tipo"] == "rechazada":
                     print("ACCIÓN RECHAZADA POR EL USUARIO")
-                    return {"status": "accion_rechazada", "respuesta": "Listo, no registré nada."}
+                    duda_id = resultado_confirmacion.get("duda_id")
+                    return {"status": "accion_rechazada", "respuesta": "Listo, no registré nada."
+                            + (f" D{duda_id} sigue pendiente." if duda_id else "")}
                 elif resultado_confirmacion["tipo"] == "error":
                     return {"status": "error_registro", "respuesta": resultado_confirmacion["mensaje_bot"]}
                 # si es "no_es_respuesta", cae al flujo normal de abajo (no hacemos return)
@@ -165,32 +241,47 @@ async def recibir_mensaje(
             if id_pago is not None:
                 resultado_final = manejar_anulacion(db, id_pago, telefono)
                 print(f"ANULACIÓN: {resultado_final}")
-                return _con_respuesta(resultado_final)
+                return _unir_previo(previo, _con_respuesta(resultado_final))
 
             # 2d. Ver un pago ("pago P85"): consulta fija, sin modelo
             numero_pago = detectar_consulta_pago(contenido)
             if numero_pago is not None:
                 respuesta = describir_pago(db, numero_pago)
                 print(f"DETALLE DE PAGO: {respuesta}")
-                return {"status": "comando_resuelto", "comando": "pago", "respuesta": respuesta}
+                return _unir_previo(previo, {"status": "comando_resuelto", "comando": "pago", "respuesta": respuesta})
 
             # 3. Comando fijo (cierre, deudores, etc.) -- solo si no hay nada pendiente
             comando = detectar_comando(contenido)
             if comando is not None:
                 respuesta = ejecutar_comando(db, comando)
                 print(f"COMANDO DETECTADO: {comando} -> {respuesta}")
-                return {"status": "comando_resuelto", "comando": comando.value, "respuesta": respuesta}
+                return _unir_previo(previo, {"status": "comando_resuelto", "comando": comando.value, "respuesta": respuesta})
 
-            # 3b. Respuesta SIN número a la pregunta que el bot acaba de hacer (ventana de 10 min).
-            #     Si el agente ve que no era la respuesta, sigue como mensaje nuevo.
-            duda_reciente = aclaracion_para_respuesta_implicita(db, telefono)
-            if duda_reciente is not None:
+            # 3a. Respondió CITANDO un mensaje en WhatsApp: si el citado es la pregunta del bot (o el reporte
+            #     del que salieron dudas), la respuesta es para esas dudas, aunque haya varias abiertas.
+            dudas_citadas = dudas_de_la_cita(db, citado)
+            if dudas_citadas:
                 resultado_final = resolver_duda(
-                    db, duda_reciente.id, contenido, telefono=telefono, reportado_por=reportado_por, implicita=True
+                    db, dudas_citadas[0].id, contenido, telefono=telefono, reportado_por=reportado_por,
+                    implicita=True, otras=dudas_citadas[1:], reescribir_pregunta=len(dudas_citadas) == 1,
                 )
                 if resultado_final is not None:
-                    print(f"RESPUESTA (SIN NÚMERO) A DUDA D{duda_reciente.id}: {resultado_final}")
-                    return _con_respuesta(resultado_final)
+                    print(f"RESPUESTA CITANDO LAS DUDAS {[a.id for a in dudas_citadas]}: {resultado_final}")
+                    return _unir_previo(previo, _con_respuesta(resultado_final))
+
+            # 3b. Respuesta SIN número ni cita a la pregunta que el bot acaba de hacer (ventana de 10 min).
+            #     Solo si el mensaje PARECE una respuesta (corto, sin contar un pago): un reporte nuevo que llega
+            #     seguido no es la respuesta a la duda anterior. Si el agente ve que no era, sigue como mensaje nuevo.
+            if parece_respuesta(contenido):
+                dudas_recientes = aclaraciones_para_respuesta_implicita(db, telefono)
+                if dudas_recientes:
+                    resultado_final = resolver_duda(
+                        db, dudas_recientes[0].id, contenido, telefono=telefono, reportado_por=reportado_por,
+                        implicita=True, otras=dudas_recientes[1:], reescribir_pregunta=False,
+                    )
+                    if resultado_final is not None:
+                        print(f"RESPUESTA (SIN NÚMERO) A LAS DUDAS {[a.id for a in dudas_recientes]}: {resultado_final}")
+                        return _unir_previo(previo, _con_respuesta(resultado_final))
 
             # 4. Mensaje nuevo normal -- pasa al agente
             resultado_agente = procesar_mensaje_con_agente(db, contenido, reportado_por=reportado_por)
@@ -198,7 +289,7 @@ async def recibir_mensaje(
                 db, resultado_agente, telefono=telefono, contenido=contenido, reportado_por=reportado_por
             )
             print(f"MENSAJE PROCESADO: {resultado_final}")
-            return _con_respuesta(resultado_final)
+            return _unir_previo(previo, _con_respuesta(resultado_final))
 
         # tipo distinto de "text" (imagen, audio, etc.) -- ya quedó guardado crudo,
         # el pipeline multimodal (Fase 5) todavía no lo procesa.

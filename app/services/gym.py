@@ -97,12 +97,17 @@ def asegurar_cliente(db, cliente_id: int | None, cliente_nombre: str | None,
 
     if cliente_id is not None or not cliente_nombre:
         return cliente_id
-    encontrados = buscar_cliente(db, cliente_nombre)
-    if len(encontrados) == 1:
-        return encontrados[0].id
-    if len(encontrados) > 1:
-        raise ValueError(f"Hay varios clientes parecidos a '{cliente_nombre}': "
-                         f"{[c.nombre for c in encontrados]}. Indica el id.")
+    from app.services.clientes import es_referencia_generica, limpiar_nombre_cliente, normalizar_nombre
+    if es_referencia_generica(cliente_nombre):
+        raise ValueError(f"«{cliente_nombre}» no es el nombre de un cliente")
+    cliente_nombre = limpiar_nombre_cliente(cliente_nombre)
+    # ver clientes.asegurar_cliente: solo se reutiliza un cliente con exactamente ese nombre
+    exactos = [c for c in buscar_cliente(db, cliente_nombre)
+               if normalizar_nombre(c.nombre) == normalizar_nombre(cliente_nombre)]
+    if len(exactos) == 1:
+        return exactos[0].id
+    if len(exactos) > 1:
+        raise ValueError(f"Hay varios clientes llamados '{cliente_nombre}'. Indica el id.")
     return crear_cliente(db, cliente_nombre, telefono=telefono, forzar_creacion=True).id
 
 
@@ -217,6 +222,30 @@ def get_pagos_cliente(db, cliente_id: int, fecha: date | None = None) -> list[di
     return sb.rpc("bot_client_payments", p_client_number=cliente_id, p_date=fecha)
 
 
+def pagos_pendientes_aclaracion(db) -> list:
+    """
+    Pagos locales cuyo monto no cuadró con sus líneas. Con Supabase no existe ese estado (un pago por
+    menos de lo esperado queda como abono con saldo), así que no hay nada que revisar: la tabla local
+    `pagos` ni siquiera existe ahí y consultarla daba error 500 al escribir «dudas».
+    """
+    if not usar_supabase():
+        from app.services.pagos import get_pagos_pendientes_aclaracion
+        return get_pagos_pendientes_aclaracion(db=db)
+    return []
+
+
+def deudas_pendientes(db, cliente_id: int | None) -> list[dict]:
+    """Deudas sueltas pendientes de un cliente, de la más vieja a la más nueva: [{concepto, monto, saldo}]."""
+    if not cliente_id or not usar_supabase():
+        return []
+    return [{"concepto": d["concepto"], "monto": Decimal(str(d["monto"])), "saldo": Decimal(str(d["saldo"]))}
+            for d in sb.rpc("bot_client_debts", p_client_number=cliente_id)]
+
+
+def total_deuda(db, cliente_id: int | None) -> Decimal:
+    return sum((d["saldo"] for d in deudas_pendientes(db, cliente_id)), Decimal("0"))
+
+
 def get_cierre_diario(db, fecha: date | None = None) -> dict:
     if not usar_supabase():
         from app.services.reportes import get_cierre_diario as _local
@@ -324,6 +353,15 @@ def registrar_deuda(db, cliente_id, monto, reportado_por, mensaje_original, conc
     r = sb.rpc("bot_register_debt", p_client_number=cliente, p_client_name=None, p_amount=monto,
                p_concept=concepto, p_reported_by=reportado_por, p_original_message=mensaje_original)
     return SimpleNamespace(id=r["debt_number"])
+
+
+def pagar_deuda(db, cliente_id, monto, metodo_pago, reportado_por, mensaje_original):
+    """Alguien con deudas sueltas paga: se aplica a las más viejas primero. Solo con Supabase."""
+    if not usar_supabase():
+        raise ValueError("Pagar una deuda solo funciona con GYM_BACKEND=supabase")
+    r = sb.rpc("bot_pay_debt", p_client_number=cliente_id, p_amount=monto, p_method=_metodo(metodo_pago),
+               p_reported_by=reportado_por, p_original_message=mensaje_original)
+    return SimpleNamespace(id=r["number"], saldo_restante=Decimal(str(r["saldo_restante"])))
 
 
 # --- reporte del día y anulaciones ----------------------------------------------------------

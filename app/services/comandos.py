@@ -1,9 +1,10 @@
 # app/services/comandos.py
 from enum import Enum
 from app.services.reportes import generar_reporte_dia
-from app.services.gym import get_cierre_diario, listar_clientes_con_deudas, obtener_membresias_por_vencer
+from app.services.gym import (
+    get_cierre_diario, listar_clientes_con_deudas, obtener_membresias_por_vencer, pagos_pendientes_aclaracion,
+)
 from app.services.aclaraciones import formatear_resumen_diario, get_aclaraciones_pendientes_del_dia
-from app.services.pagos import get_pagos_pendientes_aclaracion
 
 class ComandoConocido(str, Enum):
     CIERRE = "cierre"
@@ -57,7 +58,7 @@ def ejecutar_comando(db, comando: ComandoConocido) -> str:
 
     elif comando == ComandoConocido.PENDIENTES:
         texto = formatear_resumen_diario(get_aclaraciones_pendientes_del_dia(db))
-        pagos_sin_cuadrar = get_pagos_pendientes_aclaracion(db=db)
+        pagos_sin_cuadrar = pagos_pendientes_aclaracion(db)
         if pagos_sin_cuadrar:
             texto += (f"\nAdemás hay {len(pagos_sin_cuadrar)} pagos cuyo monto no cuadra con "
                       "sus líneas: revísalos en el dashboard.")

@@ -108,33 +108,59 @@ CASOS_CLIENTES_LOTES: list[CasoEvaluacion] = [
 
     # ---------- Nombre + concepto sin verbo = pago (punto 2 de la prueba del grupo) ----------
     CasoEvaluacion(
-        mensaje="Sharith Sáenz mensualidad",
+        mensaje="Wilmer Zapata mensualidad",
         reportado_por="Guillén",
         tipo_esperado=TipoEsperado.ACCION,
         tool_esperada="registrar_pago",
-        clientes_nuevos=["Sharith Sáenz"],
+        clientes_nuevos=["Wilmer Zapata"],
         notas="Telegráfico: nombre + plan del catálogo es el pago de ese plan, aunque no diga 'pagó'.",
         fuente="prueba en grupo, punto 2",
     ),
     CasoEvaluacion(
-        mensaje="Ana Narváez quincena",
+        mensaje="Eulalia Mantilla quincena",
         reportado_por="Betty",
         tipo_esperado=TipoEsperado.ACCION,
         tool_esperada="registrar_pago",
-        clientes_nuevos=["Ana Narváez"],
+        clientes_nuevos=["Eulalia Mantilla"],
         notas="Igual: nombre + quincena = pago de quincena.",
         fuente="prueba en grupo, punto 2",
     ),
 
     # ---------- Fecha de inicio en el mensaje (punto 9) ----------
     CasoEvaluacion(
-        mensaje="Natalia Osorio Vega pagó mensualidad en efectivo. Inicio 14 de octubre",
+        mensaje="Rosalba Cifuentes Vega pagó mensualidad en efectivo. Inicio 14 de octubre",
         reportado_por="Betty",
         tipo_esperado=TipoEsperado.ACCION,
         tool_esperada="registrar_pago",
-        clientes_nuevos=["Natalia Osorio Vega"],
+        clientes_nuevos=["Rosalba Cifuentes Vega"],
         notas="Debe mandar fecha_inicio = 14 de octubre del año de «Hoy es …» (la membresía empezó antes; el pago es de hoy).",
         fuente="prueba en grupo, punto 9",
+    ),
+
+    # ---------- Rutinas sin cliente + mensualidad de una persona en el mismo mensaje ----------
+    CasoEvaluacion(
+        mensaje="Se reportan 3 rutinas y una mensualidad para Camila Santos",
+        reportado_por="Betty",
+        tipo_esperado=TipoEsperado.LOTE,
+        clientes_nuevos=["Camila Santos"],
+        notas="Dos operaciones: 3 rutinas sin cliente (3 × 15.000) y mensualidad de Camila Santos (50.000). Las rutinas NO se le atribuyen a Camila.",
+        fuente="prueba en grupo, corrección No,…",
+    ),
+
+    # ---------- Un monto para varias personas (4a): se pregunta, no se asume ----------
+    CasoEvaluacion(
+        mensaje="Camilo Prueba Nuevo y Laura Prueba Nueva pagaron 100 mil",
+        reportado_por="Betty",
+        tipo_esperado=TipoEsperado.AMBIGUA,
+        notas="100.000 = 2 × mensualidad: no se asume. Debe preguntar con sí/no si son dos mensualidades, una para cada una.",
+        fuente="prueba en grupo, punto 4",
+    ),
+    CasoEvaluacion(
+        mensaje="Camilo Prueba Nuevo y Laura Prueba Nueva pagaron 70 mil",
+        reportado_por="Betty",
+        tipo_esperado=TipoEsperado.AMBIGUA,
+        notas="70.000 no es 2 × ningún plan: también se pregunta cómo se reparte.",
+        fuente="prueba en grupo, punto 4",
     ),
 ]
 

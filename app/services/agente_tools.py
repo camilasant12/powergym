@@ -8,8 +8,10 @@ from app.services.gym import (
     get_customer_balance, listar_clientes_con_deudas, registrar_deuda, get_cierre_diario,
     registrar_pago, registrar_pago_parcial, get_pagos_cliente,
     precios_catalogo, nombre_cliente, nombre_membresia, nombre_producto,
+    pagar_deuda, deudas_pendientes, total_deuda,
 )
 from app.models.models import MetodoPago, TipoPago
+from app.services.clientes import es_referencia_generica, limpiar_nombre_cliente
 
 # La tool usa nombres descriptivos para el modelo; la BD usa TipoPago.
 TIPO_LINEA_A_TIPO_PAGO = {
@@ -120,7 +122,7 @@ TOOLS = [
                 "cliente_nombre": {"type": "string", "description": "SOLO cuando buscar_cliente no encontró a la persona (cliente_id null): su nombre completo como aparece en el mensaje. El sistema la registra como cliente nuevo junto con el pago, al confirmar. Nunca lo mandes junto con un cliente_id."},
                 "telefono": {"type": "string", "description": "Solo si el mensaje trae un número de teléfono del cliente (ej. '3115917894'). Se guarda al crear el cliente nuevo."},
                 "fecha_inicio": {"type": "string", "description": "YYYY-MM-DD. SOLO si el mensaje dice desde cuándo empieza la membresía (ej. 'inicio 14 de octubre'): pago tardío de una membresía que arrancó antes. La fecha del pago sigue siendo hoy. Sin esta frase, no lo mandes."},
-                "monto_total": {"type": "number"},
+                "monto_total": {"type": "number", "description": "SOLO si el mensaje dice el total. Si no, no lo mandes: el sistema lo calcula."},
                 "metodo_pago": {"type": "string", "enum": ["EFECTIVO", "NEQUI", "QR", "TRANSFERENCIA"]},
                 "lineas": {
                     "type": "array",
@@ -128,15 +130,16 @@ TOOLS = [
                         "type": "object",
                         "properties": {
                             "tipo": {"type": "string", "enum": ["MEMBERSHIP_PAYMENT", "PRODUCT_SALE"]},
-                            "monto": {"type": "number"},
+                            "monto": {"type": "number", "description": "SOLO si el mensaje dice una cifra para esta línea. Si no la dice, no la mandes ni la calcules: el sistema usa el precio del catálogo."},
+                            "cantidad": {"type": "integer", "description": "Unidades de este concepto (3 rutinas → 3). Si no se dice, es 1. El sistema calcula cantidad × precio."},
                             "tipo_membresia_id": {"type": "integer"},
                             "producto_servicio_id": {"type": "integer"},
                         },
-                        "required": ["tipo", "monto"],
+                        "required": ["tipo"],
                     },
                 },
             },
-            "required": ["monto_total", "metodo_pago", "lineas"],
+            "required": ["metodo_pago", "lineas"],
         },
     },
     {
@@ -150,13 +153,13 @@ TOOLS = [
                 "telefono": {"type": "string", "description": "Solo si el mensaje trae un número de teléfono del cliente (ej. '3115917894'). Se guarda al crear el cliente nuevo."},
                 "fecha_inicio": {"type": "string", "description": "YYYY-MM-DD. SOLO si el mensaje dice desde cuándo empieza la membresía (ej. 'inicio 14 de octubre'): pago tardío de una membresía que arrancó antes. La fecha del pago sigue siendo hoy. Sin esta frase, no lo mandes."},
                 "monto_pagado": {"type": "number"},
-                "monto_esperado": {"type": "number"},
+                "monto_esperado": {"type": "number", "description": "No lo mandes salvo que el mensaje lo diga: el sistema usa el precio del catálogo del concepto."},
                 "metodo_pago": {"type": "string", "enum": ["EFECTIVO", "NEQUI", "QR", "TRANSFERENCIA"]},
                 "tipo_membresia_id": {"type": "integer"},
                 "producto_servicio_id": {"type": "integer"},
 
             },
-            "required": ["monto_pagado", "monto_esperado", "metodo_pago"],
+            "required": ["monto_pagado", "metodo_pago"],
         },
     },
     {
@@ -175,6 +178,22 @@ TOOLS = [
         },
     },
 
+
+    {
+        "name": "pagar_deuda",
+        "description": ("Registra el pago de una deuda que la persona YA tenía (ej. 'Galindo pagó 6.900' y buscar_cliente "
+                        "muestra que debe 6.900). El sistema salda primero las deudas más viejas. Solo si el mensaje no "
+                        "dice otro concepto (mensualidad, rutina, agua...) y la persona tiene deuda."),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "cliente_id": {"type": "integer"},
+                "monto": {"type": "number", "description": "Lo que pagó. Si dicen que pagó 'la deuda' sin monto, todo lo que debe."},
+                "metodo_pago": {"type": "string", "enum": ["EFECTIVO", "NEQUI", "QR", "TRANSFERENCIA"]},
+            },
+            "required": ["cliente_id", "monto", "metodo_pago"],
+        },
+    },
 
     # TOOLS de Cierre de flujo de conversación (no ejecutan nada, solo guían al LLM)
     {
@@ -236,7 +255,7 @@ TOOLS = [
 TOOLS_LECTURA = {"buscar_cliente", "get_membresia_estado", "get_customer_balance", "get_pagos_cliente",
                   "listar_clientes_con_deudas", "obtener_membresias_por_vencer", "get_cierre_diario"}
 
-TOOLS_ESCRITURA = {"registrar_pago", "registrar_pago_parcial", "registrar_deuda"}
+TOOLS_ESCRITURA = {"registrar_pago", "registrar_pago_parcial", "registrar_deuda", "pagar_deuda"}
 # TOOLS_CIERRE, junto a TOOLS_LECTURA y TOOLS_ESCRITURA
 TOOLS_CIERRE = {"responder_consulta", "pedir_aclaracion", "ignorar"}
 
@@ -256,8 +275,20 @@ def ejecutar_tool(db: Session, nombre_tool: str, argumentos: dict, mensaje_origi
     donde corresponde, en vez de confiar en que el LLM lo copie."""
 
     if nombre_tool == "buscar_cliente":
+        if es_referencia_generica(argumentos["nombre"]):
+            # "ella", "ese chico": no se busca (coincidiría con cualquier cosa); que el modelo pregunte quién es
+            return {"clientes": [], "aviso": (
+                f"«{argumentos['nombre']}» no es el nombre de un cliente, es una referencia. No registres nada "
+                "con eso: usa pedir_aclaracion para preguntar de quién se trata.")}
         resultado = buscar_cliente(db, nombre_buscado=argumentos["nombre"])
-        return {"clientes": [{"id": c.id, "nombre": c.nombre} for c in resultado]}
+        clientes = []
+        for c in resultado:
+            item = {"id": c.id, "nombre": c.nombre}
+            debe = total_deuda(db, c.id)
+            if debe > 0:
+                item["debe"] = str(debe)      # deudas sueltas pendientes: "X pagó N" sin concepto es un pago de esto
+            clientes.append(item)
+        return {"clientes": clientes}
 
     elif nombre_tool == "get_membresia_estado":
         return get_membresia_estado(db, cliente_id=argumentos["cliente_id"])
@@ -330,8 +361,78 @@ def ejecutar_tool(db: Session, nombre_tool: str, argumentos: dict, mensaje_origi
         deuda = registrar_deuda(db, mensaje_original=mensaje_original, **args)
         return {"deuda_id": deuda.id}
 
+    elif nombre_tool == "pagar_deuda":
+        pago = pagar_deuda(
+            db, cliente_id=argumentos["cliente_id"], monto=Decimal(str(argumentos["monto"])),
+            metodo_pago=argumentos.get("metodo_pago") or "EFECTIVO",
+            reportado_por=argumentos.get("reportado_por"), mensaje_original=mensaje_original,
+        )
+        return {"pago_id": pago.id, "saldo_restante": str(pago.saldo_restante)}
+
     raise ValueError(f"Tool desconocida: {nombre_tool}")
  
+def _numero(valor: Decimal):
+    """Para guardarlo en JSON: entero si no tiene decimales."""
+    return int(valor) if valor == valor.to_integral_value() else float(valor)
+
+
+def completar_montos(db: Session, nombre_tool: str, argumentos: dict) -> dict:
+    """
+    Lo que se puede calcular se calcula aquí, no en el modelo (menos tokens y cero errores de cuentas):
+      - línea sin monto: cantidad (1 si no se dijo) × precio del catálogo;
+      - pago sin monto_total: la suma de las líneas (si ninguna línea trajo monto explícito, siempre la suma);
+      - abono sin monto_esperado: el precio del concepto.
+    Una cifra que sí dijo el mensaje no se toca: la valida validar_montos_contra_catalogo.
+    Devuelve una copia; no modifica lo que mandó el modelo.
+    """
+    args = dict(argumentos)
+    if args.get("cliente_nombre"):
+        args["cliente_nombre"] = limpiar_nombre_cliente(args["cliente_nombre"])
+    precios_membresia, precios_producto = precios_catalogo(db)
+
+    def precio_de(tipo, tipo_membresia_id, producto_id):
+        if tipo == "MEMBERSHIP_PAYMENT":
+            return precios_membresia.get(tipo_membresia_id)
+        if tipo == "PRODUCT_SALE":
+            return precios_producto.get(producto_id)
+        return None
+
+    if nombre_tool == "registrar_pago" and args.get("lineas"):
+        todas_calculadas = True
+        lineas = []
+        for linea in args["lineas"]:
+            linea = dict(linea)
+            cantidad = linea.pop("cantidad", None)
+            if linea.get("monto") is None:
+                precio = precio_de(linea.get("tipo"), linea.get("tipo_membresia_id"), linea.get("producto_servicio_id"))
+                if precio is not None:
+                    linea["monto"] = _numero(Decimal(str(cantidad or 1)) * precio)
+            else:
+                todas_calculadas = False
+            lineas.append(linea)
+        args["lineas"] = lineas
+        if all(l.get("monto") is not None for l in lineas) and (todas_calculadas or args.get("monto_total") is None):
+            args["monto_total"] = _numero(sum(Decimal(str(l["monto"])) for l in lineas))
+
+    elif nombre_tool == "registrar_pago_parcial" and args.get("monto_esperado") is None:
+        if args.get("tipo_membresia_id"):
+            precio = precios_membresia.get(args["tipo_membresia_id"])
+        else:
+            precio = precios_producto.get(args.get("producto_servicio_id"))
+        if precio is not None:
+            args["monto_esperado"] = _numero(precio)
+
+    return args
+
+
+def validar_cliente_referencia(argumentos: dict) -> str | None:
+    """Si la operación trae como cliente_nombre un pronombre ("ella"), el motivo; si no, None."""
+    nombre = argumentos.get("cliente_nombre")
+    if nombre and not argumentos.get("cliente_id") and es_referencia_generica(nombre):
+        return f"¿Quién es «{nombre}»? Necesito el nombre del cliente para registrarlo."
+    return None
+
+
 def validar_montos_contra_catalogo(db: Session, nombre_tool: str, argumentos: dict) -> str | None:
     """
     Regla de negocio: un monto que no cuadra con el catálogo es ambiguo. El
@@ -348,6 +449,8 @@ def validar_montos_contra_catalogo(db: Session, nombre_tool: str, argumentos: di
     if nombre_tool == "registrar_pago":
         for linea in argumentos.get("lineas", []):
             monto = a_decimal(linea.get("monto"))
+            if monto is None:
+                return "falta el monto de una línea y no se pudo tomar del catálogo"
             if linea.get("tipo") == "MEMBERSHIP_PAYMENT":
                 precio = precios_membresia.get(linea.get("tipo_membresia_id"))
                 # un pago completo de membresía es exactamente su precio; si es
@@ -368,6 +471,23 @@ def validar_montos_contra_catalogo(db: Session, nombre_tool: str, argumentos: di
         if precio is None or a_decimal(argumentos.get("monto_esperado")) != precio:
             return f"el monto esperado {argumentos.get('monto_esperado')} no es el precio del concepto"
 
+    return None
+
+
+def validar_pago_deuda(db: Session, nombre_tool: str, argumentos: dict) -> str | None:
+    """Un pago de deuda necesita deuda y no puede ser más de lo que se debe. Devuelve la pregunta, o None si está bien."""
+    if nombre_tool != "pagar_deuda":
+        return None
+    cliente_id = argumentos.get("cliente_id")
+    nombre = nombre_cliente(db, cliente_id) if cliente_id else None
+    nombre = nombre or "Esa persona"
+    debe = total_deuda(db, cliente_id)
+    monto = Decimal(str(argumentos.get("monto") or 0))
+    if debe <= 0:
+        return f"{nombre} no tiene deudas registradas. ¿Qué pagó exactamente (mensualidad, rutina, otro)?"
+    if monto > debe:
+        return (f"{nombre} debe ${_numero(debe)} y el pago es de ${_numero(monto)}, más de lo que debe. "
+                "¿Qué pagó exactamente?")
     return None
 
 
@@ -413,7 +533,22 @@ def describir_accion(tool: str, argumentos: dict, db: Session | None = None) -> 
         return (f"registrar un pago de ${argumentos['monto_total']}{quien} "
                 f"por {argumentos['metodo_pago']} ({', '.join(lineas_texto)}){_desde(argumentos)}")
     elif tool == "registrar_deuda":
-        return f"registrar una deuda de ${argumentos['monto']}{quien}"
+        texto = f"registrar una deuda de ${argumentos['monto']}{quien}"
+        ya_debe = total_deuda(db, argumentos.get("cliente_id")) if db is not None else Decimal("0")
+        if ya_debe > 0:
+            nueva = ya_debe + Decimal(str(argumentos["monto"]))
+            texto += (f". ⚠️ Esa persona ya debe ${_numero(ya_debe)}: esta deuda se SUMA y quedaría debiendo "
+                      f"${_numero(nueva)}. Si es la misma deuda que ya está registrada, responde no")
+        return texto
+    elif tool == "pagar_deuda":
+        monto = Decimal(str(argumentos["monto"]))
+        texto = f"registrar un pago de ${_numero(monto)}{quien} a su deuda por {argumentos.get('metodo_pago') or 'EFECTIVO'}"
+        debe = total_deuda(db, argumentos.get("cliente_id")) if db is not None else Decimal("0")
+        if debe > 0:
+            resto = debe - monto
+            texto += (" (con eso queda saldada)" if resto <= 0
+                      else f" (debe ${_numero(debe)}, le quedaría debiendo ${_numero(resto)})")
+        return texto
     elif tool == "registrar_pago_parcial":
         faltante = argumentos["monto_esperado"] - argumentos["monto_pagado"]
         return (f"registrar un abono de ${argumentos['monto_pagado']}{quien} por {argumentos['metodo_pago']} "
@@ -427,11 +562,20 @@ def formatear_confirmacion(tool: str, argumentos: dict, db: Session | None = Non
     return f"Voy a {describir_accion(tool, argumentos, db)}. ¿Confirmas? (sí/no)"
 
 
-def formatear_confirmacion_lote(db: Session, acciones: list[dict], dudas: list[dict]) -> str:
+def formatear_confirmacion_lote(db: Session, acciones: list[dict], dudas: list[dict],
+                                ids_dudas: list[int] | None = None) -> str:
+    """
+    `ids_dudas`: las dudas ya quedaron guardadas con su número (D12) y se preguntan en OTRO mensaje (ver
+    manejar_resultado_agente); este texto es solo las operaciones y su sí/no.
+    """
     n = len(acciones)
     lineas = [f"{i}) {describir_accion(a['tool'], a['argumentos'], db)}" for i, a in enumerate(acciones, 1)]
     texto = f"Entendí {n} {'operación' if n == 1 else 'operaciones'}:\n" + "\n".join(lineas)
-    if dudas:
-        texto += "\n\nQuedan como dudas para el reporte de la noche:\n"
+    if dudas and ids_dudas:
+        pass   # las dudas ya quedaron guardadas y se preguntan en un mensaje aparte, para no confundir el sí/no
+    elif dudas:
+        from app.services.aclaraciones import preguntar_dudas
+        texto += ("\n\nTambién tengo dudas (las pregunto después de confirmar):\n" if preguntar_dudas()
+                  else "\n\nQuedan como dudas para el reporte de la noche:\n")
         texto += "\n".join(f"- {d['pregunta']}" for d in dudas)
     return texto + f"\n\n¿Confirmas {'esta' if n == 1 else 'las ' + str(n)}? (sí/no)"

@@ -32,6 +32,18 @@ export function extraerTexto(contenido) {
   return texto && texto.trim() ? texto.trim() : null
 }
 
+/**
+ * El mensaje que se está respondiendo (deslizar un mensaje en WhatsApp para contestarle):
+ * { id, texto } o null. Si el citado no es de texto (imagen, etc.), texto queda null.
+ */
+export function citaDe(contenido) {
+  const ctx = contenido?.extendedTextMessage?.contextInfo
+  if (!ctx?.stanzaId) return null
+  const q = ctx.quotedMessage
+  const texto = q ? (q.conversation ?? q.extendedTextMessage?.text ?? null) : null
+  return { id: ctx.stanzaId, texto: texto && texto.trim() ? texto.trim() : null }
+}
+
 /** Segundos desde epoch, venga como número, string o Long de protobuf. */
 export function segundos(ts) {
   if (ts == null) return Math.floor(Date.now() / 1000)
@@ -40,7 +52,7 @@ export function segundos(ts) {
 }
 
 /** Mismo formato que manda Meta, para no tocar el parser del webhook. */
-export function payloadMeta({ telefono, texto, timestamp, id }) {
+export function payloadMeta({ telefono, texto, timestamp, id, cita = null }) {
   return {
     entry: [{
       changes: [{
@@ -51,6 +63,7 @@ export function payloadMeta({ telefono, texto, timestamp, id }) {
             type: 'text',
             timestamp: String(timestamp),
             text: { body: texto },
+            ...(cita ? { context: { id: cita.id, text: cita.texto } } : {}),
           }],
         },
       }],
@@ -62,4 +75,17 @@ export function payloadMeta({ telefono, texto, timestamp, id }) {
 export function textoDeRespuesta(respuestaApi) {
   const r = respuestaApi?.respuesta
   return typeof r === 'string' && r.trim() ? r.trim() : null
+}
+
+/** Mensajes que van DESPUÉS de la respuesta principal (p. ej. las dudas, aparte de la propuesta). */
+export function textosExtra(respuestaApi) {
+  const r = respuestaApi?.respuesta_extra
+  return Array.isArray(r) ? r.filter((t) => typeof t === 'string' && t.trim()).map((t) => t.trim()) : []
+}
+
+// Reacción que la API pide poner al mensaje cuando no hay texto que escribir. Solo las conocidas.
+const REACCIONES_VALIDAS = new Set(['✅', '❓'])
+export function reaccionDeRespuesta(respuestaApi) {
+  const r = respuestaApi?.reaccion
+  return typeof r === 'string' && REACCIONES_VALIDAS.has(r) ? r : null
 }

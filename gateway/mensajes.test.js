@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  numeroDeJid, telefonoDelAutor, extraerTexto, segundos, payloadMeta, textoDeRespuesta,
+  numeroDeJid, telefonoDelAutor, extraerTexto, citaDe, segundos, payloadMeta, textoDeRespuesta, textosExtra, reaccionDeRespuesta,
 } from './mensajes.js'
 
 test('numeroDeJid limpia dispositivo y dominio', () => {
@@ -51,4 +51,38 @@ test('textoDeRespuesta solo habla si hay respuesta', () => {
   assert.equal(textoDeRespuesta({ respuesta: '' }), null)
   assert.equal(textoDeRespuesta({ status: 'ignorado' }), null)
   assert.equal(textoDeRespuesta(null), null)
+})
+
+test('reaccionDeRespuesta solo acepta las reacciones conocidas', () => {
+  assert.equal(reaccionDeRespuesta({ reaccion: '✅' }), '✅')
+  assert.equal(reaccionDeRespuesta({ reaccion: '❓' }), '❓')
+  assert.equal(reaccionDeRespuesta({ reaccion: '💥' }), null)
+  assert.equal(reaccionDeRespuesta({ reaccion: null }), null)
+  assert.equal(reaccionDeRespuesta(undefined), null)
+})
+
+test('citaDe devuelve el mensaje que se está respondiendo', () => {
+  const contenido = { extendedTextMessage: { text: 'Son clientes nuevas', contextInfo: {
+    stanzaId: 'XYZ', quotedMessage: { conversation: '13 de octubre\n- Jessica' } } } }
+  assert.deepEqual(citaDe(contenido), { id: 'XYZ', texto: '13 de octubre\n- Jessica' })
+})
+
+test('citaDe: sin cita es null y una cita que no es texto trae texto null', () => {
+  assert.equal(citaDe({ conversation: 'hola' }), null)
+  assert.equal(citaDe(null), null)
+  const imagen = { extendedTextMessage: { text: 'x', contextInfo: { stanzaId: 'I', quotedMessage: { imageMessage: {} } } } }
+  assert.deepEqual(citaDe(imagen), { id: 'I', texto: null })
+})
+
+test('payloadMeta agrega context solo si hay cita', () => {
+  const base = { telefono: '57300', texto: 'hola', timestamp: 1, id: 'A' }
+  assert.equal(payloadMeta(base).entry[0].changes[0].value.messages[0].context, undefined)
+  const m = payloadMeta({ ...base, cita: { id: 'Q', texto: 'citado' } }).entry[0].changes[0].value.messages[0]
+  assert.deepEqual(m.context, { id: 'Q', text: 'citado' })
+})
+
+test('textosExtra devuelve los mensajes que van después de la respuesta', () => {
+  assert.deepEqual(textosExtra({ respuesta_extra: ['❓ D14: ¿...?', '  ', 5] }), ['❓ D14: ¿...?'])
+  assert.deepEqual(textosExtra({}), [])
+  assert.deepEqual(textosExtra(null), [])
 })

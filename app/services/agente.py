@@ -5,8 +5,8 @@ from anthropic import Anthropic
 from sqlalchemy.orm import Session
 
 from app.services.agente_tools import (
-    TOOLS, TOOLS_ESCRITURA, ejecutar_tool, formatear_confirmacion, formatear_confirmacion_lote,
-    validar_montos_contra_catalogo,
+    TOOLS, TOOLS_ESCRITURA, ejecutar_tool, validar_pago_deuda, formatear_confirmacion, formatear_confirmacion_lote,
+    completar_montos, validar_cliente_referencia, validar_montos_contra_catalogo,
 )
 from app.services.aclaraciones import (
     formatear_preguntas, guardar_dudas, preguntar_dudas, resolver_aclaracion, unir_preguntas,
@@ -17,7 +17,9 @@ from app.models.models import AccionPendiente, Aclaracion, Cliente, EstadoAccion
 from app.services.catalogo import obtener_catalogo_para_prompt
 from app.services import gym
 from app.services.clientes import normalizar_nombre
-from app.services.confirmaciones import confirmar_acciones, guardar_accion_pendiente, procesar_respuesta_confirmacion
+from app.services.confirmaciones import (
+    MARCA_DUDA, confirmar_acciones, guardar_accion_pendiente, procesar_respuesta_confirmacion,
+)
 
 client = Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
 
@@ -30,7 +32,10 @@ REGLAS ABSOLUTAS — nunca las rompas, sin excepción:
 
 1. NUNCA calcules montos, fechas de vencimiento, ni sumas o restas de dinero.
    Solo extrae los números que el mensaje menciona explícitamente. El backend
-   se encarga de todos los cálculos.
+   se encarga de todos los cálculos. Para algo del catálogo sin cifra en el mensaje
+   ("3 rutinas", "Ana mensualidad", "2 aguas") manda la cantidad (cantidad=3) y NO el
+   monto ni el total: el sistema pone cantidad × precio. Si el mensaje sí dice una
+   cifra ("pagó 50 mil"), esa va en monto, tal cual.
 
 2. NUNCA inventes ni asumas un producto, servicio o tipo de membresía que no
    esté en el catálogo que se te proporciona. Si el mensaje menciona algo que
@@ -66,7 +71,11 @@ REGLAS ABSOLUTAS — nunca las rompas, sin excepción:
    pago de rutina, sea en efectivo o digital. Un reporte de rutinas sin nombre
    de cliente ("hoy se registraron 3 rutinas", "3 rutinas") es una venta sin
    cliente identificado: regístrala con cliente_id vacío y SIN cliente_nombre,
-   con la cantidad × el precio de la rutina del catálogo. No preguntes de quién fueron.
+   con cantidad = N (el sistema calcula N × el precio). No preguntes de quién fueron.
+   Esto vale aunque el mismo mensaje nombre a una persona con otro concepto ("3 rutinas
+   y una mensualidad para Camila"): las N rutinas son una operación aparte, sin cliente,
+   y la mensualidad es de Camila. Atribuye las rutinas a la persona SOLO si el mensaje lo
+   dice ("Camila pagó 3 rutinas", "las rutinas de Camila"); si de verdad dudas, pregunta.
 
 7. MÉTODO DE PAGO: si el mensaje no dice cómo se pagó, es EFECTIVO -- la
    gran mayoría de los pagos del gimnasio son en efectivo y el equipo no lo
@@ -81,8 +90,13 @@ REGLAS ABSOLUTAS — nunca las rompas, sin excepción:
 8. Para registrar un pago, abono o deuda, busca primero a la persona con buscar_cliente.
     Si hay un solo resultado, usa su cliente_id. Si no hay ninguno, deja cliente_id vacío y
     manda cliente_nombre (el sistema la crea al confirmar; tú nunca creas clientes). Si hay
-    varios, pide aclaración. Un mensaje que solo menciona a una persona, sin pago, abono ni
+    varios, pide aclaración. Si junto al nombre viene un parentesco ("Diana Martinez hija",
+    "Nohelis Sierra mamá"), el parentesco no es parte del nombre: manda solo el nombre. Un mensaje que solo menciona a una persona, sin pago, abono ni
     deuda, no es una operación: pide aclaración.
+
+8b. UN PRONOMBRE NO ES UN CLIENTE. "Ella pagó mensualidad", "ese chico no tiene pago", "la señora
+   de ayer": "ella", "él", "ese chico" y similares no son nombres, no los busques ni los
+   registres como cliente. Si falta el nombre, usa pedir_aclaracion preguntando de quién se trata.
 
 9. NOMBRE + CONCEPTO SIN VERBO ES UN PAGO. El equipo reporta de forma telegráfica. Un
    mensaje que es el nombre de una persona seguido de un plan del catálogo
@@ -99,6 +113,29 @@ REGLAS ABSOLUTAS — nunca las rompas, sin excepción:
    fecha escrita en el mensaje no es calcular: usa el año de "Hoy es ..." (el año anterior
    solo si de otra forma sería una fecha futura). Si no menciona inicio, NO mandes
    fecha_inicio. Si la fecha es relativa o confusa ("hace una semana", "el lunes"), pide aclaración.
+
+11. UN MONTO PARA VARIAS PERSONAS: PREGUNTA, NO ASUMAS. Si el mensaje nombra a N personas
+   (N ≥ 2) con un solo monto y ese monto es exactamente N veces el precio de UN plan del
+   catálogo (ej. "Juan y Ana pagaron 100 mil" con mensualidad a 50.000), NO lo registres ni
+   lo repartas por tu cuenta: es una aclaración (pedir_aclaracion) con una pregunta explícita
+   de sí o no que diga todo lo entendido, por ejemplo: "¿Son 2 mensualidades de $50.000, una
+   para Juan Pérez y otra para Ana Gómez? Responde sí o no." Pon los nombres completos de los
+   clientes encontrados con buscar_cliente. Si la respuesta recibida es un "sí" a esa
+   pregunta, registra las N operaciones (una por persona, mismo plan, mismo método). Si es un
+   "no" o corrige algo, usa lo que diga la respuesta; si no queda claro, vuelve a preguntar.
+   Si el monto no es N veces un precio, sigue la regla D y pregunta cómo se reparte.
+
+12. PAGO DE UNA DEUDA. Si dicen que una persona "pagó" o "abonó" un monto SIN decir concepto
+   ("Galindo pagó 6.900", "Galindo abonó 3 mil"), o que pagó "la deuda", busca a la persona con
+   buscar_cliente: si en el resultado trae "debe" (deudas sueltas pendientes), es un pago de su
+   deuda: usa pagar_deuda con su cliente_id y el monto (si dicen que pagó "la deuda" sin monto,
+   todo lo que debe). No preguntes el concepto. Si NO trae "debe", sigue las reglas de pagos y,
+   si falta el concepto, pregunta. Si dicen el concepto (mensualidad, rutina, agua...), NO es un
+   pago de deuda aunque la persona deba algo.
+
+13. DEUDA QUE SE REPITE. Si reportan una deuda nueva ("Galindo debe 6900") de alguien que ya debe
+   algo, regístrala igual con registrar_deuda: el sistema le muestra a quien confirma que ya
+   debía y que se suma, y ahí aclaran si es la misma. No preguntes tú.
 
 REGLAS DE INTERPRETACIÓN
 
@@ -195,8 +232,16 @@ Todo mensaje entra en una de cuatro categorías:
   cliente, sin saludo ni contexto, NO es charla: sigue la regla 8. Si dudas
   entre ignorar y pedir_aclaracion, elige pedir_aclaracion: perder un pago en
   silencio es peor que preguntar de más.
+  Si el mensaje trae "Propuesta rechazada" y "Corrección recibida", alguien rechazó lo que
+  entendiste y te corrige: vuelve a interpretar el "Mensaje original" aplicando la corrección
+  (lo que la corrección no toca queda igual) y propón lo correcto; no repitas la propuesta
+  rechazada. Si la corrección no basta para decidir, usa pedir_aclaracion.
   Si el mensaje es la respuesta a una aclaración (trae "Respuesta recibida") y esa
   respuesta no tiene relación con la pregunta, usa ignorar.
+  Si la respuesta dice que la persona es un cliente nuevo ("cliente nuevo", "es nueva",
+  "alguien nuevo"), usa el nombre tal como está en el "Mensaje original": con nombre y apellido ya
+  es completo. Propón la operación con cliente_nombre; NO pidas el nombre completo ni el teléfono
+  (el teléfono es opcional). Solo pregunta si el mensaje original no trae ningún nombre.
 
 CONTEXTO QUE RECIBIRÁS EN CADA MENSAJE
 
@@ -386,7 +431,12 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
         if escrituras:
             acciones, dudas = [], list(dudas_modelo)
             for tc in escrituras:
-                motivo = validar_montos_contra_catalogo(db, tc.name, tc.input)
+                entrada = completar_montos(db, tc.name, tc.input)      # cantidad × precio lo calcula el backend
+                pregunta_cliente = validar_cliente_referencia(entrada) or validar_pago_deuda(db, tc.name, entrada)
+                if pregunta_cliente:
+                    dudas.append({"pregunta": pregunta_cliente, "texto_afectado": None})
+                    continue
+                motivo = validar_montos_contra_catalogo(db, tc.name, entrada)
                 if motivo:
                     dudas.append({
                         "pregunta": f"El monto no cuadra con el catálogo ({motivo}). ¿Qué pagó exactamente?",
@@ -394,7 +444,7 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
                     })
                 else:
                     acciones.append({"tool": tc.name,
-                                     "argumentos": {**tc.input, "reportado_por": reportado_por}})
+                                     "argumentos": {**entrada, "reportado_por": reportado_por}})
 
             olvidados = _personas_sin_atender(db, buscados, escrituras, dudas)
             if debug and olvidados:
@@ -460,7 +510,8 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
             "contenido": "No logré completar la interpretación de este mensaje."}
 
 
-def procesar_respuesta_aclaracion(db: Session, aclaracion, respuesta_texto: str, reportado_por: str) -> dict:
+def procesar_respuesta_aclaracion(db: Session, aclaracion, respuesta_texto: str, reportado_por: str,
+                                  pregunta: str | None = None) -> dict:
     """
     Cuando alguien responde a una pregunta de aclaración, juntamos el mensaje
     original + la pregunta + la respuesta en un solo texto y lo volvemos a pasar
@@ -468,7 +519,7 @@ def procesar_respuesta_aclaracion(db: Session, aclaracion, respuesta_texto: str,
     """
     mensaje_combinado = (
         f"Mensaje original: \"{aclaracion.mensaje_original}\"\n"
-        f"Pregunta que se hizo: \"{aclaracion.pregunta_generada}\"\n"
+        f"Pregunta que se hizo: \"{pregunta or aclaracion.pregunta_generada}\"\n"
         f"Respuesta recibida: \"{respuesta_texto}\""
     )
     resultado = procesar_mensaje_con_agente(db, mensaje_combinado, reportado_por=reportado_por)
@@ -501,8 +552,11 @@ def _registrar_directo(db: Session, accion: AccionPendiente) -> dict:
 
 
 def manejar_resultado_agente(db: Session, resultado_agente: dict, telefono: str,
-                               contenido: str, reportado_por: str, forzar_directo: bool = False) -> dict:
+                               contenido: str, reportado_por: str, forzar_directo: bool = False,
+                               duda: dict | None = None) -> dict:
     """
+    `duda` ({"id", "respuesta"}) cuando el mensaje es la respuesta a una duda: la propuesta la lleva y la duda
+    se cierra al confirmarla (si se rechaza, sigue pendiente).
     Toma el resultado de procesar_mensaje_con_agente() y decide qué hacer según su tipo.
     Lo que devuelva con "mensaje_bot" es lo que el bot escribe en el grupo; sin esa clave, calla.
       - acción / lote: se guarda como pendiente y se pide sí/no, o (CONFIRMAR_ACCIONES=false)
@@ -521,6 +575,16 @@ def manejar_resultado_agente(db: Session, resultado_agente: dict, telefono: str,
             tool, argumentos = datos["tool"], datos["argumentos"]
         else:
             tool, argumentos = "lote", {"acciones": datos["acciones"], "dudas": datos["dudas"]}
+        ids_dudas = []
+        if (tipo == "lote_pendiente_confirmacion" and datos["dudas"] and confirmar_acciones()
+                and not forzar_directo and preguntar_dudas()):
+            # las dudas salen YA, con su número, junto a la propuesta: así se pueden contestar sin esperar el sí
+            creadas = guardar_dudas(db, telefono=telefono, dudas=datos["dudas"], reportado_por=reportado_por,
+                                    mensaje_por_defecto=contenido)
+            ids_dudas = [a.id for a in creadas]
+            argumentos = {**argumentos, "dudas": [], "dudas_ids": ids_dudas}
+        if duda is not None:
+            argumentos = {**argumentos, MARCA_DUDA: duda}
         accion = guardar_accion_pendiente(
             db, telefono=telefono, tool=tool, argumentos=argumentos,
             mensaje_original=datos["mensaje_original"], reportado_por=datos["reportado_por"],
@@ -530,8 +594,12 @@ def manejar_resultado_agente(db: Session, resultado_agente: dict, telefono: str,
         if tipo == "accion_pendiente_confirmacion":
             mensaje = formatear_confirmacion(tool, argumentos, db=db)
         else:
-            mensaje = formatear_confirmacion_lote(db, datos["acciones"], datos["dudas"])
-        return {"status": "esperando_confirmacion", "mensaje_bot": mensaje}
+            mensaje = formatear_confirmacion_lote(db, datos["acciones"], datos["dudas"], ids_dudas=ids_dudas or None)
+        resultado = {"status": "esperando_confirmacion", "mensaje_bot": mensaje}
+        if ids_dudas:
+            # dos mensajes: primero la propuesta (sí/no), enseguida las dudas con su número
+            resultado["mensajes_extra"] = [formatear_preguntas(creadas)]
+        return resultado
 
     if tipo == "consulta_resuelta":
         return {"status": "consulta_resuelta", "resultado": resultado_agente["contenido"]}
@@ -553,7 +621,8 @@ def manejar_resultado_agente(db: Session, resultado_agente: dict, telefono: str,
 
 
 def resolver_duda(db: Session, aclaracion_id: int, texto_respuesta: str, telefono: str,
-                  reportado_por: str, forzar_directo: bool = False, implicita: bool = False) -> dict | None:
+                  reportado_por: str, forzar_directo: bool = False, implicita: bool = False,
+                  otras: list | None = None, reescribir_pregunta: bool = True) -> dict | None:
     """
     Alguien escribió "D12 <respuesta>" (o, con implicita=True, contestó sin número dentro de la ventana
     de ACLARACION_VENTANA_MINUTOS: si no era la respuesta devuelve None). Como lo escribió a propósito, aquí SÍ se contesta en el grupo.
@@ -569,7 +638,16 @@ def resolver_duda(db: Session, aclaracion_id: int, texto_respuesta: str, telefon
         return {"status": "duda_sin_respuesta", "mensaje_bot": (
             f"Escribe la respuesta después del número. Ejemplo: D{aclaracion_id} 50 mil mensualidad")}
 
-    resultado = procesar_respuesta_aclaracion(db, aclaracion, texto_respuesta, reportado_por=reportado_por)
+    # varias dudas del mismo mensaje con una sola respuesta (se citó el aviso): el modelo las ve todas juntas
+    otras = [o for o in (otras or []) if o.id != aclaracion.id and o.estado == EstadoAclaracion.PENDIENTE]
+    preguntas = None
+    if otras:
+        preguntas = " ".join(f"D{a.id}: {a.pregunta_generada}" for a in [aclaracion, *otras])
+    extra = {"pregunta": preguntas} if preguntas else {}
+    resultado = procesar_respuesta_aclaracion(db, aclaracion, texto_respuesta, reportado_por=reportado_por, **extra)
+    marca = {"id": aclaracion_id, "respuesta": texto_respuesta}
+    if otras:
+        marca["otras"] = [o.id for o in otras]
 
     if implicita and resultado["tipo"] in ("ignorado", "consulta_resuelta"):
         # no era la respuesta a la pregunta (sin D<n> puede ser un mensaje nuevo): la duda sigue
@@ -577,13 +655,22 @@ def resolver_duda(db: Session, aclaracion_id: int, texto_respuesta: str, telefon
         return None
 
     if resultado["tipo"] in ("ambigua", "ignorado", "consulta_resuelta"):
-        if resultado["tipo"] == "ambigua":
+        if resultado["tipo"] == "ambigua" and reescribir_pregunta:
+            # solo una respuesta explícita (D<n> o cita) cambia la pregunta: una respuesta «adivinada» sin número
+            # no debe ensuciarla con texto de otro reporte
             aclaracion.pregunta_generada = resultado["contenido"]
             db.commit()
         return {"status": "duda_pendiente",
                 "mensaje_bot": f"D{aclaracion_id} sigue pendiente: {aclaracion.pregunta_generada}"}
 
-    resolver_aclaracion(db, aclaracion_id, respuesta=texto_respuesta)
+    if confirmar_acciones() and not forzar_directo:
+        # hay sí/no de por medio: la duda se cierra al confirmar, no antes
+        final = manejar_resultado_agente(db, resultado, telefono=telefono, contenido=texto_respuesta,
+                                         reportado_por=reportado_por,
+                                         duda=marca)
+        return final
+    for id_duda in [aclaracion_id, *marca.get("otras", [])]:
+        resolver_aclaracion(db, id_duda, respuesta=texto_respuesta)
     final = manejar_resultado_agente(db, resultado, telefono=telefono, contenido=texto_respuesta,
                                      reportado_por=reportado_por, forzar_directo=forzar_directo)
     if "mensaje_bot" not in final:

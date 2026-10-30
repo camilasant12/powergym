@@ -11,6 +11,39 @@ def normalizar_nombre(nombre: str) -> str:
     return utils.default_process(sin_tildes)
 
 
+# Palabras que, solas, no nombran a nadie: "ella", "ese chico", "una señora"...
+_PALABRAS_GENERICAS = {
+    "ella", "el", "ellos", "ellas", "ese", "esa", "esos", "esas", "este", "esta", "aquel", "aquella",
+    "un", "una", "la", "lo", "los", "las", "alguien", "persona", "chico", "chica", "senor", "senora",
+    "muchacho", "muchacha", "joven", "tipo", "hombre", "mujer", "nino", "nina", "pelado", "pelada",
+    "man", "vieja", "viejo", "mismo", "misma", "otro", "otra", "nuevo", "nueva",
+}
+
+
+# Parentescos que el equipo pone junto al nombre ("Diana Martinez hija"): son contexto, no parte del nombre.
+_PARENTESCOS = {"hija", "hijo", "mama", "papa", "esposa", "esposo", "hermana", "hermano", "novia", "novio",
+                "tia", "tio", "abuela", "abuelo", "prima", "primo", "sobrina", "sobrino", "amiga", "amigo"}
+
+
+def limpiar_nombre_cliente(nombre: str | None) -> str | None:
+    """Quita un parentesco al final del nombre ("Nohelis Sierra Ramírez mamá" → "Nohelis Sierra Ramírez").
+    Solo si quedan al menos dos palabras de nombre."""
+    if not nombre:
+        return nombre
+    palabras = nombre.split()
+    if len(palabras) >= 3 and normalizar_nombre(palabras[-1]) in _PARENTESCOS:
+        return " ".join(palabras[:-1])
+    return nombre
+
+
+def es_referencia_generica(nombre: str | None) -> bool:
+    """True si «nombre» es un pronombre o una referencia ("ella", "ese chico"), no el nombre de un cliente."""
+    if not nombre or not nombre.strip():
+        return False
+    palabras = normalizar_nombre(nombre).split()
+    return bool(palabras) and all(p in _PALABRAS_GENERICAS for p in palabras)
+
+
 #Find a Customer by name with tolerance for typos. Returns a list because there can be 0, 1, or multiple matches (real ambiguity).
 
 def buscar_cliente(db: Session,  
@@ -116,10 +149,17 @@ def asegurar_cliente(db: Session, cliente_id: int | None, cliente_nombre: str | 
     """El id manda. Solo si no hay id pero sí nombre: busca y, si no existe, crea (sin commit)."""
     if cliente_id is not None or not cliente_nombre:
         return cliente_id
-    encontrados = buscar_cliente(db, cliente_nombre)
-    if len(encontrados) == 1:
-        return encontrados[0].id      # p. ej. un ítem anterior del mismo lote ya lo creó
-    if len(encontrados) > 1:
-        raise ValueError(f"Hay varios clientes parecidos a '{cliente_nombre}': "
-                         f"{[c.nombre for c in encontrados]}. Indica el id.")
-    return crear_cliente(db, cliente_nombre, telefono=limpiar_telefono(telefono), commit=False).id
+    if es_referencia_generica(cliente_nombre):
+        raise ValueError(f"«{cliente_nombre}» no es el nombre de un cliente")
+    cliente_nombre = limpiar_nombre_cliente(cliente_nombre)
+    # Que sea un cliente NUEVO ya lo decidió el agente (buscó, preguntó) y lo confirmó quien reportó.
+    # Aquí solo se reutiliza uno con EXACTAMENTE ese nombre (p. ej. un ítem anterior del mismo lote ya
+    # lo creó); los «parecidos» no cuentan: "Diana Martinez" no es "Diana Núñez".
+    exactos = [c for c in buscar_cliente(db, cliente_nombre)
+               if normalizar_nombre(c.nombre) == normalizar_nombre(cliente_nombre)]
+    if len(exactos) == 1:
+        return exactos[0].id
+    if len(exactos) > 1:
+        raise ValueError(f"Hay varios clientes llamados '{cliente_nombre}'. Indica el id.")
+    return crear_cliente(db, cliente_nombre, telefono=limpiar_telefono(telefono),
+                         forzar_creacion=True, commit=False).id

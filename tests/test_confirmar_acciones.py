@@ -3,7 +3,7 @@
 import pytest
 
 from app.models.models import AccionPendiente, EstadoAccionPendiente
-from app.services import agente, confirmaciones
+from app.services import agente, agente_tools, confirmaciones
 from app.services.aclaraciones import get_aclaraciones_pendientes_del_dia
 
 TEL = "573001111111"
@@ -97,10 +97,26 @@ def test_lote_apagado_si_una_operacion_falla_se_avisa(db, monkeypatch):
     assert "No pude registrar 1" in r["mensaje_bot"]
 
 
+def test_lote_con_dudas_y_preguntar_dudas_las_pregunta_con_la_ventana(db, monkeypatch):
+    monkeypatch.delenv("CONFIRMAR_ACCIONES", raising=False)
+    monkeypatch.setenv("PREGUNTAR_DUDAS", "true")
+    monkeypatch.setattr(agente_tools, "describir_accion", lambda tool, args, db=None: tool)
+    r = _manejar(db, _lote(dudas=[{"pregunta": "¿Cuánto pagó Mario?", "texto_afectado": "Mario"}]))
+    # con PREGUNTAR_DUDAS la duda sale YA, con su número, junto a la propuesta
+    assert "¿Cuánto pagó Mario?" not in r["mensaje_bot"]
+    assert "¿Cuánto pagó Mario?" in r["mensajes_extra"][0]
+    assert len(get_aclaraciones_pendientes_del_dia(db)) == 1
+    monkeypatch.setattr(confirmaciones, "ejecutar_tool", lambda db, tool, args, mensaje_original: {"ok": True})
+    final = confirmaciones.procesar_respuesta_confirmacion(db, TEL, "sí")
+    assert "Siguen abiertas: D" in final["mensaje_bot"]
+    assert len(get_aclaraciones_pendientes_del_dia(db)) == 1      # no se creó otra al confirmar
+    assert "reporte de la noche" not in final["mensaje_bot"]
+
+
 def test_lote_con_confirmacion_activa_menciona_el_reporte_de_la_noche(db, monkeypatch):
     monkeypatch.delenv("CONFIRMAR_ACCIONES", raising=False)
     monkeypatch.setattr(agente, "formatear_confirmacion_lote",
-                        lambda db, acciones, dudas: "Entendí 2 operaciones. ¿Confirmas las 2? (sí/no)")
+                        lambda db, acciones, dudas, ids_dudas=None: "Entendí 2 operaciones. ¿Confirmas las 2? (sí/no)")
     r = _manejar(db, _lote(dudas=[{"pregunta": "¿Cuánto?", "texto_afectado": "Mario"}]))
     assert r["status"] == "esperando_confirmacion"
     monkeypatch.setattr(confirmaciones, "ejecutar_tool", lambda db, tool, args, mensaje_original: {"ok": True})
