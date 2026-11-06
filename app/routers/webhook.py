@@ -18,7 +18,9 @@ from app.services.agente import manejar_resultado_agente, procesar_mensaje_con_a
 from app.services.aclaraciones import (
     aclaraciones_para_respuesta_implicita, detectar_respuesta_duda, dudas_de_la_cita, parece_respuesta,
 )
-from app.services.anulaciones import detectar_anulacion, manejar_anulacion
+from app.services.anulaciones import (
+    ayuda_anular, detectar_anulacion, detectar_anulacion_por_nombre, manejar_anulacion,
+)
 from app.services.detalle_pago import detectar_consulta_pago, describir_pago
 from app.services.whatsapp import (
     es_admin, nombre_del_equipo, numero_autorizado, obtener_numeros_autorizados,
@@ -241,6 +243,13 @@ async def recibir_mensaje(
             if id_pago is not None:
                 resultado_final = manejar_anulacion(db, id_pago, telefono)
                 print(f"ANULACIÓN: {resultado_final}")
+                return _unir_previo(previo, _con_respuesta(resultado_final))
+
+            # 2c2. "Anular pago <nombre>" sin número: se muestran los pagos de esa persona con su número
+            nombre_anular = detectar_anulacion_por_nombre(contenido)
+            if nombre_anular is not None:
+                resultado_final = ayuda_anular(db, nombre_anular)
+                print(f"AYUDA PARA ANULAR: {resultado_final}")
                 return _unir_previo(previo, _con_respuesta(resultado_final))
 
             # 2d. Ver un pago ("pago P85"): consulta fija, sin modelo

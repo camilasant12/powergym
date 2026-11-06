@@ -1,6 +1,7 @@
 # app/services/confirmaciones.py
 import os
 import re
+from decimal import Decimal
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
@@ -199,7 +200,23 @@ def _confirmar_una(db: Session, accion: AccionPendiente, telefono: str) -> dict:
     accion.estado = EstadoAccionPendiente.CONFIRMADA
     db.commit()
     _resolver_duda_de(db, accion)
-    return {"tipo": "ejecutada", "resultado": resultado}
+    r = {"tipo": "ejecutada", "resultado": resultado}
+    if accion.tool == "pagar_deuda":
+        r["mensaje_bot"] = _mensaje_pago_deuda(db, accion.argumentos, resultado)
+    return r
+
+
+def _mensaje_pago_deuda(db: Session, argumentos: dict, resultado: dict) -> str:
+    """'✅ Registrado.' + cuánto le queda debiendo a la persona (o que ya no debe nada)."""
+    from app.services.gym import nombre_cliente
+    try:
+        saldo = Decimal(str(resultado.get("saldo_restante")))
+    except Exception:
+        return "✅ Registrado."
+    nombre = nombre_cliente(db, argumentos.get("cliente_id")) or "Esa persona"
+    if saldo <= 0:
+        return f"✅ Registrado. {nombre} ya no debe nada."
+    return f"✅ Registrado. {nombre} queda debiendo ${int(saldo):,}".replace(",", ".") + "."
 
 
 def _rechazar_una(db: Session, accion: AccionPendiente) -> dict:

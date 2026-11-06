@@ -8,14 +8,16 @@ Aquí solo va el PRIMER mensaje de cada prueba: qué propone el agente y a quié
 le asigna cada operación. Lo que pasa después (confirmar con "sí" o "no",
 responder la aclaración, el doble "sí") y los casos que necesitan preparar
 datos antes (dos clientes con el mismo nombre) están en el script de flujo
-completo, que va por el webhook y revisa la BD:
+completo; hoy se prueban con tests/ (test_varias_propuestas.py, test_respuesta_citada.py,
+test_rechazo_con_correccion.py) y a mano con:
 
-    python -m scripts.probar_flujo_lotes
+    python -m scripts.chat_prueba
 
 y "nada a medias" (prueba 1) es un test unitario: tests/test_agente_tools.py.
 
-Datos que deben existir en la BD (los crea scripts/seed_completo.py):
-Camilo Prueba Nuevo, Laura Prueba Nueva, Laura Juliana Trujillo, Mario Gómez.
+Datos que deben existir en la BD (los crea scripts/seed_supabase.py):
+Camilo Prueba Nuevo, Laura Prueba Nueva, Laura Juliana Trujillo, Mario Gómez
+(y, para los casos de deuda, Deudor Prueba y Abono Prueba: los crea scripts/seed_supabase.py).
 Los clientes "nuevos" tienen nombres inventados que NO deben existir en la BD;
 como el eval nunca confirma, no se crean al correrlo.
 """
@@ -81,10 +83,8 @@ CASOS_CLIENTES_LOTES: list[CasoEvaluacion] = [
     CasoEvaluacion(
         mensaje="Camilo Prueva Nuevo pagó 50 mil efectivo",
         reportado_por="Guillén",
-        tipo_esperado=TipoEsperado.ACCION,
-        tool_esperada="registrar_pago",
-        clientes_existentes=["Camilo Prueba Nuevo"],
-        notas="'Prueva' encuentra a Camilo Prueba Nuevo por similitud: no crea duplicado. 50 mil = mensualidad (único precio), no pregunta el concepto.",
+        tipo_esperado=TipoEsperado.AMBIGUA,
+        notas="'Prueva' encuentra a Camilo Prueba Nuevo por similitud, pero el nombre no es exacto: el programa pregunta '¿Es esa persona?' antes de proponer nada (no crea duplicado).",
         fuente="prueba 9",
     ),
 
@@ -161,6 +161,62 @@ CASOS_CLIENTES_LOTES: list[CasoEvaluacion] = [
         tipo_esperado=TipoEsperado.AMBIGUA,
         notas="70.000 no es 2 × ningún plan: también se pregunta cómo se reparte.",
         fuente="prueba en grupo, punto 4",
+    ),
+
+    # ---------- Pago de deuda (necesitan los clientes que crea scripts/seed_supabase.py) ----------
+    # Deudor Prueba debe $10.000 (deuda suelta); Abono Prueba abonó 40.000 de 50.000 (le quedan 10.000).
+    CasoEvaluacion(
+        mensaje="Deudor Prueba pagó 10.000",
+        reportado_por="Betty",
+        tipo_esperado=TipoEsperado.ACCION,
+        tool_esperada="pagar_deuda",
+        clientes_existentes=["Deudor Prueba"],
+        notas="Sin concepto y con deuda: es pago de su deuda. NO debe preguntar '¿de qué?'.",
+        fuente="prueba en grupo, Galindo",
+    ),
+    CasoEvaluacion(
+        mensaje="deudor prueba abonó 4 mil por nequi",
+        reportado_por="Nana",
+        tipo_esperado=TipoEsperado.ACCION,
+        tool_esperada="pagar_deuda",
+        clientes_existentes=["Deudor Prueba"],
+        notas="Abono parcial a la deuda: pagar_deuda por 4.000 (NEQUI), no un pago de membresía.",
+        fuente="prueba en grupo, Galindo",
+    ),
+    CasoEvaluacion(
+        mensaje="Abono Prueba pagó 10.000",
+        reportado_por="Betty",
+        tipo_esperado=TipoEsperado.ACCION,
+        tool_esperada="pagar_deuda",
+        clientes_existentes=["Abono Prueba"],
+        notas="Le quedan 10.000 de la mensualidad: es el saldo de la membresía. NO debe preguntar '¿mensualidad, quincena, semana?'.",
+        fuente="prueba en grupo, Fulanita",
+    ),
+    CasoEvaluacion(
+        mensaje="Deudor Prueba pagó mensualidad en efectivo",
+        reportado_por="Betty",
+        tipo_esperado=TipoEsperado.ACCION,
+        tool_esperada="registrar_pago",
+        clientes_existentes=["Deudor Prueba"],
+        notas="Si dicen el concepto (mensualidad) NO es pago de deuda, aunque la persona deba algo.",
+        fuente="regla 12",
+    ),
+    CasoEvaluacion(
+        mensaje="Deudor Prueba debe 6900",
+        reportado_por="Betty",
+        tipo_esperado=TipoEsperado.ACCION,
+        tool_esperada="registrar_deuda",
+        clientes_existentes=["Deudor Prueba"],
+        notas="Deuda que se repite: sigue siendo registrar_deuda (la propuesta avisa que se SUMA). No pagar_deuda.",
+        fuente="regla 13",
+    ),
+    CasoEvaluacion(
+        mensaje="Deudor Prueba pagó 20.000",
+        reportado_por="Betty",
+        tipo_esperado=TipoEsperado.AMBIGUA,
+        clientes_existentes=[],
+        notas="Más de lo que debe (10.000): no se paga de más, se pregunta qué pagó exactamente.",
+        fuente="regla 12",
     ),
 ]
 

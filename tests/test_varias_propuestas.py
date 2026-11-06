@@ -152,13 +152,13 @@ def test_dudas_implicitas_una_sola_o_varias_del_mismo_reporte(db, monkeypatch):
     assert [x.id for x in aclaraciones_para_respuesta_implicita(db, TEL)] == [a.id, b.id]
 
 
-def test_dudas_de_reportes_distintos_no_se_adivinan(db, monkeypatch):
+def test_con_dudas_de_reportes_distintos_se_toma_la_ultima(db, monkeypatch):
     monkeypatch.setenv("PREGUNTAR_DUDAS", "true")
     a = guardar_aclaracion(db, TEL, "frag a", "¿a?", "Betty")
-    guardar_aclaracion(db, TEL, "frag b", "¿b?", "Betty")
-    a.timestamp = datetime.now(timezone.utc) - timedelta(minutes=5)
+    b = guardar_aclaracion(db, TEL, "frag b", "¿b?", "Betty")
+    a.timestamp = datetime.now(timezone.utc) - timedelta(minutes=2)
     db.commit()
-    assert aclaraciones_para_respuesta_implicita(db, TEL) == []
+    assert [x.id for x in aclaraciones_para_respuesta_implicita(db, TEL)] == [b.id]
 
 
 def test_una_respuesta_implicita_no_reescribe_la_pregunta(db, monkeypatch):

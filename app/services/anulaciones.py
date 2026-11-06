@@ -29,6 +29,40 @@ def detectar_anulacion(texto: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
+# "Anular pago Laura Juliana Trujillo": quiere anular pero sin el número. No se le pregunta al modelo: se le muestran
+# los pagos de esa persona con su número para que escriba "Anular P293".
+_ANULAR_POR_NOMBRE = re.compile(
+    r"^\s*(?:anular|anula|cancelar|cancela|borrar|borra|eliminar|elimina)\s+(?:el\s+|la\s+|un\s+|una\s+)?"
+    r"(?:pago|abono|mensualidad|membres[ií]a)\s+(?:de\s+|a\s+)?(?P<nombre>[^\d\n]{2,60}?)\s*$", re.IGNORECASE)
+
+
+def detectar_anulacion_por_nombre(texto: str) -> str | None:
+    """El nombre, si el mensaje es 'anular pago <nombre>' (sin número de pago); si no, None."""
+    m = _ANULAR_POR_NOMBRE.match(texto or "")
+    return m.group("nombre").strip() if m else None
+
+
+def ayuda_anular(db: Session, nombre: str) -> dict:
+    """Respuesta a 'anular pago <nombre>': los pagos de esa persona con su número."""
+    clientes = gym.buscar_cliente(db, nombre_buscado=nombre)
+    if not clientes:
+        texto = f"No encuentro a {nombre}. Para anular escribe «Anular P<número>» (el número sale en «reporte»)."
+    elif len(clientes) > 1:
+        nombres = ", ".join(c.nombre for c in clientes[:5])
+        texto = f"Hay varias personas parecidas a «{nombre}»: {nombres}. Escribe «Anular P<número>» (el número sale en «reporte»)."
+    else:
+        c = clientes[0]
+        pagos = [p for p in gym.get_pagos_cliente(db, c.id) if p.get("estado", "CONFIRMADO") == "CONFIRMADO"][:5]
+        if not pagos:
+            texto = f"{c.nombre} no tiene pagos para anular."
+        else:
+            lineas = [f"P{p['pago_id']} · {p['fecha']} · {pesos(p['monto_total'])} · "
+                      f"{p['lineas'][0].get('concepto') or p['lineas'][0].get('tipo')}" for p in pagos]
+            texto = (f"Pagos de {c.nombre}:\n" + "\n".join(lineas)
+                     + f"\nPara anular uno escribe «Anular P{pagos[0]['pago_id']}» (con el número del pago).")
+    return {"status": "anulacion_ayuda", "mensaje_bot": texto}
+
+
 def anular_pago(db: Session, pago_id: int, anulado_por: str, motivo: str | None = None,
                 commit: bool = True) -> dict:
     pago = db.get(Pago, pago_id)
@@ -129,6 +163,11 @@ def _manejar_anulacion_supabase(db: Session, numero: int, telefono: str, quien: 
     texto = f"↩️ Anulé P{numero} ({r['cliente'] or 'sin cliente'}, {pesos(info['monto'])})."
     if r["membresias_canceladas"]:
         texto += " Cancelé la membresía que había activado."
+    if r.get("deuda_reabierta"):
+        texto += f" La deuda se reabrió: vuelve a deber {pesos(r['deuda_reabierta'])}."
+    if r.get("fechas_recalculadas"):
+        n = r["fechas_recalculadas"]
+        texto += f" Corrí las fechas de {n} membresía{'s' if n > 1 else ''} posterior{'es' if n > 1 else ''}."
     if r["membresias_posteriores"]:
         texto += " ⚠️ Tiene una membresía posterior: sus fechas no se recalcularon, revísalas."
     return {"status": "pago_anulado", "mensaje_bot": texto}

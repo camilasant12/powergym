@@ -47,6 +47,12 @@ CLIENTES = [
     "Camilo Prueba Nuevo", "Laura Prueba Nueva",
 ]
 
+# Clientes de prueba CON plata pendiente (para los casos de pago de deuda de evals/casos_clientes_lotes.py):
+#  - Deudor Prueba: una deuda suelta de $10.000
+#  - Abono Prueba: abonó $40.000 de una mensualidad de $50.000 (le quedan $10.000)
+DEUDOR = "Deudor Prueba"
+ABONADO = "Abono Prueba"
+
 
 def _norm(nombre: str) -> str:
     sin_tildes = "".join(c for c in unicodedata.normalize("NFD", nombre) if unicodedata.category(c) != "Mn")
@@ -108,6 +114,19 @@ def main() -> int:
             conn.execute(text("select public.bot_create_client(:n)"), {"n": nombre})
             existentes.add(_norm(nombre))
             print(f"  + {nombre}")
+
+        print("Clientes con deuda:")
+        if _norm(DEUDOR) not in existentes:
+            conn.execute(text("select public.bot_register_debt(null, :n, 10000, 'Deuda general', 'Seed', 'seed')"),
+                         {"n": DEUDOR})
+            print(f"  + {DEUDOR} debe $10000")
+        if _norm(ABONADO) not in existentes:
+            plan = conn.execute(text("select number from plans where slug = 'mensualidad'")).scalar()
+            conn.execute(text(
+                "select public.bot_register_payment(null, :n, 'EFECTIVO', "
+                "cast(:l as jsonb), 'Seed', 'seed')"),
+                {"n": ABONADO, "l": '[{"kind":"membership","amount":40000,"expected":50000,"plan_number":%s}]' % plan})
+            print(f"  + {ABONADO} abonó $40000 de $50000")
     print("\nSeed de Supabase completo.")
     return 0
 

@@ -1,3 +1,4 @@
+import re
 # app/services/agente_tools.py
 from datetime import date
 from decimal import Decimal
@@ -182,7 +183,7 @@ TOOLS = [
     {
         "name": "pagar_deuda",
         "description": ("Registra el pago de una deuda que la persona YA tenía (ej. 'Galindo pagó 6.900' y buscar_cliente "
-                        "muestra que debe 6.900). El sistema salda primero las deudas más viejas. Solo si el mensaje no "
+                        "muestra que debe 6.900). También sirve para completar el saldo de una membresía que quedó abonada. El sistema salda primero lo más viejo. Solo si el mensaje no "
                         "dice otro concepto (mensualidad, rutina, agua...) y la persona tiene deuda."),
         "input_schema": {
             "type": "object",
@@ -286,7 +287,7 @@ def ejecutar_tool(db: Session, nombre_tool: str, argumentos: dict, mensaje_origi
             item = {"id": c.id, "nombre": c.nombre}
             debe = total_deuda(db, c.id)
             if debe > 0:
-                item["debe"] = str(debe)      # deudas sueltas pendientes: "X pagó N" sin concepto es un pago de esto
+                item["debe"] = str(debe)      # deudas sueltas y saldo de membresía abonada: "X pagó N" sin concepto es un pago de esto
             clientes.append(item)
         return {"clientes": clientes}
 
@@ -472,6 +473,92 @@ def validar_montos_contra_catalogo(db: Session, nombre_tool: str, argumentos: di
             return f"el monto esperado {argumentos.get('monto_esperado')} no es el precio del concepto"
 
     return None
+
+
+_MONTO_EN_TEXTO = re.compile(
+    r"\$\s*(\d{1,3}(?:[.,]\d{3})+|\d+)"                      # $35.000, $35000
+    r"|(\d+(?:[.,]\d+)?)\s*(?:mil|k)\b"                       # 35 mil, 35k, 35,5 mil
+    r"|\b(\d{1,3}(?:[.,]\d{3})+)\b"                           # 35.000
+    r"|\b(\d{4,})\b"                                          # 35000
+    r"|\b(\d{1,3})\s+de\s+(?:mensualidad|quincena|semana)\b",  # "35 de mensualidad" = 35 mil
+    re.IGNORECASE)
+
+
+def montos_en_texto(texto: str) -> list[int]:
+    """Los montos en pesos que el mensaje dice explícitamente (35 mil, $35.000, 35000, «35 de mensualidad»). Sin fechas."""
+    montos = []
+    for m in _MONTO_EN_TEXTO.finditer(texto or ""):
+        con_signo, mil, con_puntos, entero, corto = m.groups()
+        if mil:
+            valor = float(mil.replace(",", ".")) * 1000
+        elif corto:
+            valor = int(corto) * 1000
+        else:
+            valor = float(re.sub(r"[.,]", "", con_signo or con_puntos or entero))
+        if valor >= 500:
+            montos.append(int(valor))
+    return montos
+
+
+def restaurar_monto(nombre_tool: str, argumentos: dict, texto: str) -> dict:
+    """
+    El modelo a veces pierde la cifra al reprocesar una respuesta ("35 mil" se vuelve el precio completo de la membresía).
+    Si el mensaje dice UN solo monto y el pago es de UNA membresía sin monto, ese monto es el del pago: lo pone el programa.
+    """
+    if nombre_tool != "registrar_pago":
+        return argumentos
+    lineas = argumentos.get("lineas") or []
+    if len(lineas) != 1 or lineas[0].get("tipo") != "MEMBERSHIP_PAYMENT" or lineas[0].get("monto") is not None:
+        return argumentos
+    sin_pregunta = "\n".join(l for l in (texto or "").splitlines() if not l.startswith("Pregunta que se hizo"))
+    montos = set(montos_en_texto(sin_pregunta))
+    if len(montos) != 1:
+        return argumentos
+    nuevo = dict(argumentos)
+    nuevo["lineas"] = [{**lineas[0], "monto": montos.pop()}]
+    nuevo.pop("monto_total", None)
+    return nuevo
+
+
+def como_abono(db: Session, nombre_tool: str, entrada: dict) -> tuple[str, dict] | None:
+    """
+    "X pagó 35 mil de mensualidad" (precio 50.000): un pago de UNA membresía por menos de su precio es un abono.
+    Lo decide el programa, no el modelo: devuelve ("registrar_pago_parcial", argumentos) para proponerlo con sí/no
+    ("abono de $35.000, queda debiendo $15.000"), o None si no aplica.
+    """
+    if nombre_tool != "registrar_pago":
+        return None
+    lineas = entrada.get("lineas") or []
+    if len(lineas) != 1 or lineas[0].get("tipo") != "MEMBERSHIP_PAYMENT" or lineas[0].get("monto") is None:
+        return None
+    precios_membresia, _ = precios_catalogo(db)
+    precio = precios_membresia.get(lineas[0].get("tipo_membresia_id"))
+    monto = Decimal(str(lineas[0]["monto"]))
+    if precio is None or not (0 < monto < precio):
+        return None
+    args = {k: entrada[k] for k in ("cliente_id", "cliente_nombre", "telefono", "fecha_inicio", "metodo_pago") if k in entrada}
+    args.update(monto_pagado=_numero(monto), monto_esperado=_numero(precio),
+                tipo_membresia_id=lineas[0]["tipo_membresia_id"])
+    return "registrar_pago_parcial", args
+
+
+def pregunta_monto_no_cuadra(db: Session, nombre_tool: str, argumentos: dict, motivo: str) -> str:
+    """
+    La pregunta del grupo cuando un monto no cuadra. Si es un pago de membresía por MENOS que su precio, lo más
+    probable es un abono: se pregunta eso directamente, con lo que quedaría debiendo, en vez de un "¿qué pagó?" genérico.
+    """
+    from app.services.formato import pesos
+    if nombre_tool == "registrar_pago":
+        lineas = argumentos.get("lineas", [])
+        if len(lineas) == 1 and lineas[0].get("tipo") == "MEMBERSHIP_PAYMENT":
+            precios_membresia, _ = precios_catalogo(db)
+            precio = precios_membresia.get(lineas[0].get("tipo_membresia_id"))
+            monto = Decimal(str(lineas[0].get("monto") or 0))
+            if precio is not None and 0 < monto < precio:
+                plan = (nombre_membresia(db, lineas[0]["tipo_membresia_id"]) or "la membresía").lower()
+                return (f"¿Los {pesos(monto)} son un abono a la {plan} ({pesos(precio)}), quedando debiendo "
+                        f"{pesos(precio - monto)}? Responde «abono» para registrarlo así, o dime qué pagó exactamente.")
+    return f"El monto no cuadra con el catálogo ({motivo}). ¿Qué pagó exactamente?"
 
 
 def validar_pago_deuda(db: Session, nombre_tool: str, argumentos: dict) -> str | None:

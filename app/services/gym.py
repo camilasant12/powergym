@@ -406,6 +406,8 @@ def anular(db, numero: int, anulado_por: str, motivo: str) -> dict:
     return {"cliente": r.get("client_name"),
             "membresias_canceladas": 1 if r.get("subscription_canceled") else 0,
             "deudas_anuladas": 0,
+            "deuda_reabierta": Decimal(str(r.get("debt_reopened") or 0)),
+            "fechas_recalculadas": int(r.get("dates_recalculated") or 0),
             "membresias_posteriores": 1 if r.get("later_subscriptions") else 0}
 
 

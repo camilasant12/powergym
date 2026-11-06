@@ -6,10 +6,10 @@ from sqlalchemy.orm import Session
 
 from app.services.agente_tools import (
     TOOLS, TOOLS_ESCRITURA, ejecutar_tool, validar_pago_deuda, formatear_confirmacion, formatear_confirmacion_lote,
-    completar_montos, validar_cliente_referencia, validar_montos_contra_catalogo,
+    completar_montos, validar_cliente_referencia, validar_montos_contra_catalogo, pregunta_monto_no_cuadra, como_abono, restaurar_monto,
 )
 from app.services.aclaraciones import (
-    formatear_preguntas, guardar_dudas, preguntar_dudas, resolver_aclaracion, unir_preguntas,
+    es_cierre_manual, formatear_preguntas, guardar_dudas, preguntar_dudas, resolver_aclaracion, unir_preguntas,
 )
 from rapidfuzz import fuzz
 
@@ -94,6 +94,11 @@ REGLAS ABSOLUTAS — nunca las rompas, sin excepción:
     "Nohelis Sierra mamá"), el parentesco no es parte del nombre: manda solo el nombre. Un mensaje que solo menciona a una persona, sin pago, abono ni
     deuda, no es una operación: pide aclaración.
 
+8c. NOMBRE DE UNA SOLA PALABRA que buscar_cliente no encuentra ("Perenceno pagó 35 mil de
+   mensualidad"): puede ser un cliente nuevo o un nombre mal escrito. Pregunta UNA sola vez, corto:
+   "No encuentro a Perenceno. ¿Es un cliente nuevo o es otra persona?". NO pidas "nombre y apellido
+   completo" ni preguntes si es un apodo. Si ya contestó que es nuevo, regístralo con ese nombre.
+
 8b. UN PRONOMBRE NO ES UN CLIENTE. "Ella pagó mensualidad", "ese chico no tiene pago", "la señora
    de ayer": "ella", "él", "ese chico" y similares no son nombres, no los busques ni los
    registres como cliente. Si falta el nombre, usa pedir_aclaracion preguntando de quién se trata.
@@ -127,9 +132,11 @@ REGLAS ABSOLUTAS — nunca las rompas, sin excepción:
 
 12. PAGO DE UNA DEUDA. Si dicen que una persona "pagó" o "abonó" un monto SIN decir concepto
    ("Galindo pagó 6.900", "Galindo abonó 3 mil"), o que pagó "la deuda", busca a la persona con
-   buscar_cliente: si en el resultado trae "debe" (deudas sueltas pendientes), es un pago de su
-   deuda: usa pagar_deuda con su cliente_id y el monto (si dicen que pagó "la deuda" sin monto,
-   todo lo que debe). No preguntes el concepto. Si NO trae "debe", sigue las reglas de pagos y,
+   buscar_cliente: si en el resultado trae "debe" (deudas sueltas pendientes o lo que le falta de una
+   membresía abonada), es un pago de su deuda: usa pagar_deuda con su cliente_id y el monto (si dicen que pagó "la deuda" sin monto,
+   todo lo que debe). No preguntes el concepto. "Abonó" también cuenta: si trae "debe", un abono sin
+   concepto es pagar_deuda, NUNCA registrar_pago_parcial (eso es solo para abonar una membresía
+   nueva). Si NO trae "debe", sigue las reglas de pagos y,
    si falta el concepto, pregunta. Si dicen el concepto (mensualidad, rutina, agua...), NO es un
    pago de deuda aunque la persona deba algo.
 
@@ -239,9 +246,10 @@ Todo mensaje entra en una de cuatro categorías:
   Si el mensaje es la respuesta a una aclaración (trae "Respuesta recibida") y esa
   respuesta no tiene relación con la pregunta, usa ignorar.
   Si la respuesta dice que la persona es un cliente nuevo ("cliente nuevo", "es nueva",
-  "alguien nuevo"), usa el nombre tal como está en el "Mensaje original": con nombre y apellido ya
-  es completo. Propón la operación con cliente_nombre; NO pidas el nombre completo ni el teléfono
-  (el teléfono es opcional). Solo pregunta si el mensaje original no trae ningún nombre.
+  "alguien nuevo"), usa el nombre tal como está en el "Mensaje original", aunque sea UNA sola
+  palabra ("Perenceno", "Buitrago"): hay clientes con un solo nombre. Propón la operación con
+  cliente_nombre; NO pidas el nombre completo, el apellido ni el teléfono (es opcional) y NO uses
+  pedir_aclaracion otra vez. Solo pregunta si el mensaje original no trae ningún nombre.
 
 CONTEXTO QUE RECIBIRÁS EN CADA MENSAJE
 
@@ -317,6 +325,30 @@ def _armar_system(catalogo: dict) -> list:
     ]
 
  
+def _nombre_ya_confirmado(texto: str) -> bool:
+    """Estamos procesando la respuesta a la pregunta del NOMBRE ("Escribieron «…» y encontré a …"): ya se confirmó."""
+    return "Respuesta recibida" in texto and "Escribieron «" in texto
+
+
+def pregunta_nombre_parcial(db: Session, buscados: list[tuple[str, list[int]]], entrada: dict) -> str | None:
+    """
+    El nombre del cliente lo controla el programa, no el modelo: si el nombre escrito no es EXACTAMENTE el del
+    cliente que se encontró (sin contar mayúsculas ni tildes), no se asume que es esa persona: se pregunta.
+    Cubre "Juliana" -> "Laura Juliana Trujillo" y también errores de tipeo ("Camilo Prueva" -> "Camilo Prueba").
+    """
+    cid = entrada.get("cliente_id")
+    if not cid:
+        return None
+    completo = gym.nombre_cliente(db, cid)
+    if not completo:
+        return None
+    escritos = [e for e, ids in buscados if cid in ids]
+    if not escritos or any(normalizar_nombre(e) == normalizar_nombre(completo) for e in escritos):
+        return None
+    return (f"Escribieron «{escritos[0]}» y encontré a {completo}. ¿Es esa persona? Responde «sí», o dime el "
+            f"nombre completo (o «cliente nuevo» si es otra persona).")
+
+
 def _personas_sin_atender(db: Session, buscados: list[tuple[str, list[int]]],
                           escrituras: list, dudas: list[dict]) -> list[dict]:
     """
@@ -431,19 +463,25 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
         if escrituras:
             acciones, dudas = [], list(dudas_modelo)
             for tc in escrituras:
-                entrada = completar_montos(db, tc.name, tc.input)      # cantidad × precio lo calcula el backend
+                entrada = completar_montos(db, tc.name, restaurar_monto(tc.name, tc.input, texto))      # cantidad × precio lo calcula el backend
                 pregunta_cliente = validar_cliente_referencia(entrada) or validar_pago_deuda(db, tc.name, entrada)
+                pregunta_cliente = pregunta_cliente or (None if _nombre_ya_confirmado(texto)
+                                                         else pregunta_nombre_parcial(db, buscados, entrada))
                 if pregunta_cliente:
                     dudas.append({"pregunta": pregunta_cliente, "texto_afectado": None})
                     continue
-                motivo = validar_montos_contra_catalogo(db, tc.name, entrada)
+                herramienta = tc.name
+                abono = como_abono(db, herramienta, entrada)
+                if abono:
+                    herramienta, entrada = abono       # pagó menos del precio de la membresía: es un abono, se propone como tal
+                motivo = validar_montos_contra_catalogo(db, herramienta, entrada)
                 if motivo:
                     dudas.append({
-                        "pregunta": f"El monto no cuadra con el catálogo ({motivo}). ¿Qué pagó exactamente?",
+                        "pregunta": pregunta_monto_no_cuadra(db, herramienta, entrada, motivo),
                         "texto_afectado": None,
                     })
                 else:
-                    acciones.append({"tool": tc.name,
+                    acciones.append({"tool": herramienta,
                                      "argumentos": {**entrada, "reportado_por": reportado_por}})
 
             olvidados = _personas_sin_atender(db, buscados, escrituras, dudas)
@@ -634,6 +672,9 @@ def resolver_duda(db: Session, aclaracion_id: int, texto_respuesta: str, telefon
         return {"status": "duda_no_encontrada", "mensaje_bot": f"No encuentro la duda D{aclaracion_id}."}
     if aclaracion.estado != EstadoAclaracion.PENDIENTE:
         return {"status": "duda_ya_resuelta", "mensaje_bot": f"D{aclaracion_id} ya estaba resuelta."}
+    if not implicita and es_cierre_manual(texto_respuesta):
+        resolver_aclaracion(db, aclaracion_id, respuesta="(cerrada a mano)")
+        return {"status": "duda_cerrada", "mensaje_bot": f"✅ D{aclaracion_id} cerrada, no registré nada."}
     if not texto_respuesta:
         return {"status": "duda_sin_respuesta", "mensaje_bot": (
             f"Escribe la respuesta después del número. Ejemplo: D{aclaracion_id} 50 mil mensualidad")}

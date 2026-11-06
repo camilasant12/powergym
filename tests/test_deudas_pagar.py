@@ -133,3 +133,129 @@ def test_con_la_base_local_pagar_deuda_avisa_que_no_esta_disponible(monkeypatch)
     assert gym.deudas_pendientes(None, 7) == []
     with pytest.raises(ValueError, match="supabase"):
         gym.pagar_deuda(None, 7, Decimal("100"), "EFECTIVO", "Betty", "x")
+
+
+# ---------- anular el pago de una deuda / de una membresía con renovaciones encadenadas
+def _anular(api, monkeypatch, resultado_base):
+    from app.services.anulaciones import manejar_anulacion
+    llamadas, respuestas = api
+    monkeypatch.setenv("WHATSAPP_ADMINS", "573001")
+    monkeypatch.setenv("WHATSAPP_EQUIPO", "573001:Betty")
+    respuestas["bot_entry_info"] = {"reported_by": "Betty", "amount": 6900, "client_name": "Galindo", "voided": False}
+    respuestas["bot_void"] = {"client_name": "Galindo", **resultado_base}
+    return manejar_anulacion(None, 85, "573001")["mensaje_bot"]
+
+
+def test_anular_pago_de_deuda_dice_que_la_deuda_se_reabrio(api, monkeypatch):
+    t = _anular(api, monkeypatch, {"debt_reopened": 6900})
+    assert "Anulé P85" in t and "La deuda se reabrió" in t and "$6.900" in t
+
+
+def test_anular_un_pago_normal_no_menciona_deuda_ni_fechas(api, monkeypatch):
+    t = _anular(api, monkeypatch, {"subscription_canceled": True, "dates_recalculated": 0})
+    assert "deuda" not in t and "Corrí" not in t and "Cancelé la membresía" in t
+
+
+def test_anular_con_membresias_encadenadas_dice_que_se_corrieron_las_fechas(api, monkeypatch):
+    t = _anular(api, monkeypatch, {"subscription_canceled": True, "dates_recalculated": 2, "later_subscriptions": False})
+    assert "Corrí las fechas de 2 membresías posteriores" in t and "no se recalcularon" not in t
+
+
+def test_anular_con_una_membresia_posterior_en_singular(api, monkeypatch):
+    t = _anular(api, monkeypatch, {"subscription_canceled": True, "dates_recalculated": 1})
+    assert "Corrí las fechas de 1 membresía posterior." in t
+
+
+def test_si_quedan_membresias_sin_poder_correrse_sigue_el_aviso(api, monkeypatch):
+    t = _anular(api, monkeypatch, {"subscription_canceled": True, "dates_recalculated": 0, "later_subscriptions": True})
+    assert "no se recalcularon" in t
+
+
+def test_saldo_de_membresia_cuenta_como_deuda_para_pagar(api, monkeypatch):
+    monkeypatch.setattr(agente_tools, "nombre_cliente", lambda db, cid: "Fulanita")
+    llamadas, respuestas = api
+    respuestas["bot_client_debts"] = [{"concepto": "Saldo de Mensualidad", "monto": 10000, "pagado": 0, "saldo": 10000}]
+    assert gym.total_deuda(None, 9) == Decimal("10000")
+    assert validar_pago_deuda(None, "pagar_deuda", {"cliente_id": 9, "monto": 10000}) is None
+    assert "más de lo que debe" in validar_pago_deuda(None, "pagar_deuda", {"cliente_id": 9, "monto": 20000})
+
+
+def test_mensaje_tras_pagar_deuda_dice_cuanto_queda_debiendo(monkeypatch):
+    from app.services import confirmaciones as c
+    monkeypatch.setattr("app.services.gym.nombre_cliente", lambda db, cid: "Galindo")
+    assert c._mensaje_pago_deuda(None, {"cliente_id": 7}, {"saldo_restante": "13800"}) == \
+        "✅ Registrado. Galindo queda debiendo $13.800."
+    assert "ya no debe nada" in c._mensaje_pago_deuda(None, {"cliente_id": 7}, {"saldo_restante": "0"})
+
+
+def test_pago_de_membresia_por_menos_del_precio_pregunta_si_es_abono(monkeypatch):
+    monkeypatch.setattr(agente_tools, "precios_catalogo", lambda db: ({1: Decimal("50000")}, {}))
+    monkeypatch.setattr(agente_tools, "nombre_membresia", lambda db, i: "Mensualidad")
+    args = {"lineas": [{"tipo": "MEMBERSHIP_PAYMENT", "tipo_membresia_id": 1, "monto": 35000}]}
+    t = agente_tools.pregunta_monto_no_cuadra(None, "registrar_pago", args, "x")
+    assert "abono" in t and "$35.000" in t and "$50.000" in t and "$15.000" in t
+    # un monto mayor al precio, o un producto, sigue con la pregunta general
+    args["lineas"][0]["monto"] = 70000
+    assert "¿Qué pagó exactamente?" in agente_tools.pregunta_monto_no_cuadra(None, "registrar_pago", args, "x")
+
+
+def test_nombre_que_no_coincide_exacto_pregunta_si_es_ese_cliente(monkeypatch):
+    from app.services import agente
+    monkeypatch.setattr(agente.gym, "nombre_cliente", lambda db, cid: "Laura Juliana Trujillo")
+    q = agente.pregunta_nombre_parcial(None, [("Juliana", [5])], {"cliente_id": 5})
+    assert "Juliana" in q and "Laura Juliana Trujillo" in q
+    # un error de tipeo tampoco se asume
+    assert agente.pregunta_nombre_parcial(None, [("Laura Julianna Trujillo", [5])], {"cliente_id": 5})
+    # exacto (mayúsculas y tildes no cuentan), o si alguna búsqueda fue exacta: no pregunta
+    assert agente.pregunta_nombre_parcial(None, [("laura juliana trujillo", [5])], {"cliente_id": 5}) is None
+    assert agente.pregunta_nombre_parcial(None, [("Juliana", [5]), ("Laura Juliana Trujillo", [5])], {"cliente_id": 5}) is None
+    # cliente nuevo: no aplica
+    assert agente.pregunta_nombre_parcial(None, [("Juliana", [5])], {"cliente_id": None}) is None
+
+
+def test_pago_de_membresia_por_menos_del_precio_se_propone_como_abono(monkeypatch):
+    monkeypatch.setattr(agente_tools, "precios_catalogo", lambda db: ({1: Decimal("50000")}, {}))
+    entrada = {"cliente_id": 5, "metodo_pago": "EFECTIVO", "monto_total": 35000,
+               "lineas": [{"tipo": "MEMBERSHIP_PAYMENT", "tipo_membresia_id": 1, "monto": 35000}]}
+    tool, args = agente_tools.como_abono(None, "registrar_pago", entrada)
+    assert tool == "registrar_pago_parcial"
+    assert args == {"cliente_id": 5, "metodo_pago": "EFECTIVO", "monto_pagado": 35000, "monto_esperado": 50000,
+                    "tipo_membresia_id": 1}
+    assert agente_tools.validar_montos_contra_catalogo(None, tool, args) is None
+    # precio exacto, de más, varias líneas o producto: no es abono
+    for monto in (50000, 70000):
+        e = {**entrada, "lineas": [{"tipo": "MEMBERSHIP_PAYMENT", "tipo_membresia_id": 1, "monto": monto}]}
+        assert agente_tools.como_abono(None, "registrar_pago", e) is None
+    assert agente_tools.como_abono(None, "registrar_deuda", entrada) is None
+
+
+def test_la_respuesta_a_otra_duda_no_confirma_el_nombre():
+    from app.services.agente import _nombre_ya_confirmado
+    otra = 'Mensaje original: "uliana pago 35 mil"\nPregunta que se hizo: "¿Es completa o abono?"\nRespuesta recibida: "Abono"'
+    nombre = 'Mensaje original: "uliana pago 35 mil"\nPregunta que se hizo: "Escribieron «uliana» y encontré a X. ¿Es esa persona?"\nRespuesta recibida: "sí"'
+    assert not _nombre_ya_confirmado(otra)
+    assert _nombre_ya_confirmado(nombre)
+    assert not _nombre_ya_confirmado("Juliana pagó 35 mil")
+
+
+@pytest.mark.parametrize("texto,esperado", [
+    ("Juliana pago 35 mil de mensualidad", [35000]), ("pagó $35.000", [35000]), ("pagó 35000 efectivo", [35000]),
+    ("pagó 35k", [35000]), ("Perenceno pagó 35 de mensualidad", [35000]), ("pagó el 28 de octubre", []),
+    ("3 rutinas y 2 aguas", []), ("pagó 100 mil y 50 mil", [100000, 50000]),
+])
+def test_montos_en_texto(texto, esperado):
+    assert agente_tools.montos_en_texto(texto) == esperado
+
+
+def test_restaurar_monto_cuando_el_modelo_pierde_la_cifra():
+    args = {"cliente_nombre": "Juliana Calderon", "metodo_pago": "EFECTIVO", "monto_total": 50000,
+            "lineas": [{"tipo": "MEMBERSHIP_PAYMENT", "tipo_membresia_id": 1}]}
+    texto = ('Mensaje original: "Juliana pago 35 mil de mensualidad"\n'
+             'Pregunta que se hizo: "¿Es la mensualidad completa o un abono de los 50 mil?"\n'
+             'Respuesta recibida: "Cliente nuevo, Juliana Calderon"')
+    r = agente_tools.restaurar_monto("registrar_pago", args, texto)
+    assert r["lineas"][0]["monto"] == 35000 and "monto_total" not in r
+    # si el modelo sí mandó el monto, o el mensaje trae varios, no se toca
+    con_monto = {**args, "lineas": [{**args["lineas"][0], "monto": 50000}]}
+    assert agente_tools.restaurar_monto("registrar_pago", con_monto, texto) == con_monto
+    assert agente_tools.restaurar_monto("registrar_pago", args, "pagó 100 mil y 50 mil") == args

@@ -142,6 +142,20 @@ _VERBOS_DE_REPORTE = re.compile(
     re.IGNORECASE)
 
 
+# Una pregunta ("¿Cuándo se le vence a Laura?") es una consulta nueva, no la respuesta a la duda
+_PREGUNTA = re.compile(r"^\s*(?:cu[aá]ndo|cu[aá]nto|cu[aá]nta|cu[aá]ntos|qui[eé]n|qu[eé]|c[oó]mo|d[oó]nde|cu[aá]l|por\s+qu[eé])\b|\?",
+                       re.IGNORECASE)
+
+# "D26 resuelta", "D26 cerrar", "D26 ignorar": cerrar la duda a mano, sin registrar nada
+_CIERRE_MANUAL = re.compile(
+    r"^\s*(?:la\s+)?(?:duda\s+)?(?:resuelta|resuelto|cerrada|cerrar|cierra|ignorar|ignora|cancelar|cancela|descartar|descarta|"
+    r"olvidar|olvida)(?:\s+(?:la\s+)?duda)?\s*[.!]?\s*$", re.IGNORECASE)
+
+
+def es_cierre_manual(texto: str) -> bool:
+    return bool(_CIERRE_MANUAL.match(texto or ""))
+
+
 _RESPUESTA_CON_CONCEPTO = re.compile(
     r"^\s*(?:es\s+|fue\s+|era\s+)?(?:un\s+|una\s+)?(?:abono|pag[oó]|pago|deuda|debe)\b", re.IGNORECASE)
 
@@ -152,7 +166,7 @@ def parece_respuesta(texto: str) -> bool:
     respuesta es corta, de una línea y no cuenta un pago, abono o deuda: eso es un reporte nuevo.
     """
     t = (texto or "").strip()
-    if not t or "\n" in t or len(t.split()) > 12:
+    if not t or "\n" in t or len(t.split()) > 12 or _PREGUNTA.search(t):
         return False
     if _VERBOS_DE_REPORTE.search(t) is None:
         return True
@@ -165,8 +179,8 @@ def aclaraciones_para_respuesta_implicita(db: Session, telefono: str,
                                           ahora: datetime | None = None) -> list[Aclaracion]:
     """
     Dudas a las que probablemente responde un mensaje SIN D<n> ni cita: las abiertas de esta persona
-    preguntadas dentro de la ventana. Una sola, o varias que salieron juntas del mismo reporte
-    (creadas con menos de 2 minutos de diferencia). Si son de reportes distintos, no se adivina: lista vacía.
+    preguntadas dentro de la ventana: las del último reporte por el que el bot preguntó (una sola, o varias
+    que salieron juntas). Si hay dudas de reportes anteriores abiertas, no se tocan.
     """
     if not preguntar_dudas():
         return []
@@ -180,10 +194,14 @@ def aclaraciones_para_respuesta_implicita(db: Session, telefono: str,
         (a for a in db.query(Aclaracion).filter_by(telefono=telefono, estado=EstadoAclaracion.PENDIENTE).all()
          if _utc(a.timestamp) >= limite),
         key=lambda a: a.id)
-    if len(recientes) <= 1:
-        return recientes
-    juntas = (_utc(recientes[-1].timestamp) - _utc(recientes[0].timestamp)) <= timedelta(minutes=2)
-    return recientes if juntas else []
+    # una respuesta sin número contesta la ÚLTIMA pregunta que hizo el bot: se toman las dudas del último
+    # reporte (salieron juntas, con segundos de diferencia). Las de reportes anteriores se contestan con D<n> o citando.
+    grupo: list[Aclaracion] = []
+    for a in reversed(recientes):
+        if grupo and (_utc(grupo[0].timestamp) - _utc(a.timestamp)) > timedelta(seconds=30):
+            break
+        grupo.insert(0, a)
+    return grupo
 
 
 # "D12 50 mil mensualidad" / "d12: 50 mil". Sin espacio entre la D y el número, para no
