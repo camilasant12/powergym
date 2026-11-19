@@ -9,9 +9,8 @@ import {
 } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import type { ClientWithSubscription } from "../queries";
-import { StatusBadge } from "@/components/shared/StatusBadge";
 import { LinkPendingIndicator } from "@/components/shared/LinkPendingIndicator";
-import { SubscriptionStatusBadge } from "@/modules/subscriptions";
+import { ClientStateBadge } from "../lib/clientState";
 import { daysRemainingClass } from "../lib/daysRemainingClass";
 import { GenderIcon } from "../lib/genderIcon";
 import { ViewClientIcon } from "./ViewClientIcon";
@@ -32,10 +31,9 @@ export function ClientTable({
             <TableHead>Cliente</TableHead>
             <TableHead>Documento</TableHead>
             <TableHead>Plan</TableHead>
-            <TableHead>Suscripción</TableHead>
+            <TableHead>Estado</TableHead>
             <TableHead>Días restantes</TableHead>
             <TableHead>Saldo pendiente</TableHead>
-            <TableHead>Estado</TableHead>
             <TableHead className="sticky right-0 bg-background text-right transition-colors group-hover/row:bg-[color-mix(in_srgb,var(--background),var(--primary)_5%)]">
               Acciones
             </TableHead>
@@ -80,11 +78,7 @@ export function ClientTable({
                 )}
               </TableCell>
               <TableCell>
-                {client.subscription_status ? (
-                  <SubscriptionStatusBadge status={client.subscription_status} />
-                ) : (
-                  <span className="text-muted-foreground">—</span>
-                )}
+                <ClientStateBadge client={client} />
               </TableCell>
               <TableCell>
                 {client.days_remaining != null &&
@@ -116,12 +110,11 @@ export function ClientTable({
                   <span className="text-muted-foreground">—</span>
                 )}
               </TableCell>
-              <TableCell>
-                <StatusBadge isActive={client.is_active} />
-              </TableCell>
               <TableCell className="sticky right-0 bg-background text-right transition-colors group-hover/row:bg-[color-mix(in_srgb,var(--background),var(--primary)_5%)]">
                 <div className="flex items-center justify-end gap-1.5">
-                  {client.subscription_status === "active" && client.end_date && (
+                  {(client.subscription_status === "active" ||
+                    client.subscription_status === "pending_payment") &&
+                    client.end_date && (
                     <ReminderActions
                       firstName={client.first_name}
                       endDate={client.end_date}

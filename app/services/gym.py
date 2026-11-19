@@ -4,7 +4,7 @@ Todo lo que el bot hace sobre los datos del gimnasio (clientes, membresías, pag
 catálogo) pasa por aquí. Según GYM_BACKEND decide dónde está la información:
 
   GYM_BACKEND=local     (por defecto) la base propia del bot, con SQLAlchemy.
-  GYM_BACKEND=supabase  el Supabase del panel: llama a las funciones bot_* (migración 0042).
+  GYM_BACKEND=supabase  el Supabase del panel: llama a las funciones bot_* (migración 0055).
 
 Las dos versiones devuelven lo mismo con la misma forma, así que el agente, las confirmaciones
 y los comandos no saben cuál están usando. Volver a la base local es cambiar la variable.
@@ -71,7 +71,7 @@ def buscar_cliente(db, nombre_buscado: str, umbral: int = 80) -> list:
 
 
 def crear_cliente(db, nombre: str, telefono: str | None = None, forzar_creacion: bool = False,
-                  commit: bool = True):
+                  commit: bool = True, reportado_por: str | None = None, mensaje_original: str | None = None):
     if not usar_supabase():
         from app.services.clientes import crear_cliente as _local
         return _local(db, nombre, telefono, forzar_creacion, commit)
@@ -83,13 +83,16 @@ def crear_cliente(db, nombre: str, telefono: str | None = None, forzar_creacion:
                 f"Ya existe(n) cliente(s) con nombre similar: {[c.nombre for c in parecidos]}. "
                 f"Si de verdad es un cliente nuevo, usa forzar_creacion=True.")
     from app.services.clientes import limpiar_telefono
-    r = sb.rpc("bot_create_client", p_name=nombre, p_phone=limpiar_telefono(telefono))
+    # quién lo reportó y el mensaje quedan en el evento "cliente creado" (trazabilidad en el panel)
+    r = sb.rpc("bot_create_client", p_name=nombre, p_phone=limpiar_telefono(telefono),
+               p_reported_by=reportado_por, p_original_message=mensaje_original)
     limpiar_cache()
     return SimpleNamespace(id=r["number"], nombre=r["name"], telefono=telefono)
 
 
 def asegurar_cliente(db, cliente_id: int | None, cliente_nombre: str | None,
-                     telefono: str | None = None) -> int | None:
+                     telefono: str | None = None, reportado_por: str | None = None,
+                     mensaje_original: str | None = None) -> int | None:
     """El id manda. Sin id pero con nombre: busca y, si no existe, crea."""
     if not usar_supabase():
         from app.services.clientes import asegurar_cliente as _local
@@ -108,7 +111,8 @@ def asegurar_cliente(db, cliente_id: int | None, cliente_nombre: str | None,
         return exactos[0].id
     if len(exactos) > 1:
         raise ValueError(f"Hay varios clientes llamados '{cliente_nombre}'. Indica el id.")
-    return crear_cliente(db, cliente_nombre, telefono=telefono, forzar_creacion=True).id
+    return crear_cliente(db, cliente_nombre, telefono=telefono, forzar_creacion=True,
+                         reportado_por=reportado_por, mensaje_original=mensaje_original).id
 
 
 def nombre_cliente(db, cliente_id: int) -> str | None:
@@ -270,7 +274,7 @@ def registrar_pago(db, cliente_id, monto_total, metodo_pago, lineas, reportado_p
                       comprobante_url=comprobante_url, cliente_nombre=cliente_nombre, commit=commit,
                       telefono=telefono, fecha_inicio=fecha_inicio)
 
-    cliente = asegurar_cliente(db, cliente_id, cliente_nombre, telefono)
+    cliente = asegurar_cliente(db, cliente_id, cliente_nombre, telefono, reportado_por, mensaje_original)
     suma = sum(l["monto"] for l in lineas)
     if suma != monto_total:
         # en la base local esto quedaba "pendiente de aclaración"; aquí no se registra nada a medias
@@ -320,7 +324,7 @@ def registrar_pago_parcial(db, cliente_id, monto_pagado, monto_esperado, metodo_
         raise ValueError("monto_pagado debe ser menor que monto_esperado; usa register_payment para pagos completos")
     if not tipo_membresia_id and not producto_servicio_id:
         raise ValueError("Debe especificar tipo_membresia_id o producto_servicio_id")
-    cliente = asegurar_cliente(db, cliente_id, cliente_nombre, telefono)
+    cliente = asegurar_cliente(db, cliente_id, cliente_nombre, telefono, reportado_por, mensaje_original)
     if cliente is None:
         raise ValueError("Un pago parcial necesita un cliente")
 
@@ -347,7 +351,7 @@ def registrar_deuda(db, cliente_id, monto, reportado_por, mensaje_original, conc
         return _local(db, cliente_id=cliente_id, monto=monto, reportado_por=reportado_por,
                       mensaje_original=mensaje_original, concepto=concepto, cliente_nombre=cliente_nombre,
                       commit=commit, pago_id=pago_id, telefono=telefono)
-    cliente = asegurar_cliente(db, cliente_id, cliente_nombre, telefono)
+    cliente = asegurar_cliente(db, cliente_id, cliente_nombre, telefono, reportado_por, mensaje_original)
     if cliente is None:
         raise ValueError("Una deuda necesita un cliente")
     r = sb.rpc("bot_register_debt", p_client_number=cliente, p_client_name=None, p_amount=monto,

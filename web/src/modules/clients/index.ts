@@ -25,3 +25,8 @@ export { ContactLinks } from "./components/ContactLinks";
 export { EditClientDialog } from "./components/EditClientDialog";
 export { DeactivateClientDialog } from "./components/DeactivateClientDialog";
 export { ClientInfoSidebar } from "./components/ClientInfoSidebar";
+export {
+  CLIENT_VIEWS,
+  DEFAULT_CLIENT_VIEW,
+  type ClientView,
+} from "./lib/clientState";

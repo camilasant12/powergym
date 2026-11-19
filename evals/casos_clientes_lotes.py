@@ -147,20 +147,40 @@ CASOS_CLIENTES_LOTES: list[CasoEvaluacion] = [
         fuente="prueba en grupo, corrección No,…",
     ),
 
-    # ---------- Un monto para varias personas (4a): se pregunta, no se asume ----------
+    # ---------- Varias personas pagando lo mismo: el programa reparte y comprueba ----------
+    # Cada una paga su precio del catálogo; el modelo solo manda una operación por persona, sin montos.
     CasoEvaluacion(
         mensaje="Camilo Prueba Nuevo y Laura Prueba Nueva pagaron 100 mil",
         reportado_por="Betty",
-        tipo_esperado=TipoEsperado.AMBIGUA,
-        notas="100.000 = 2 × mensualidad: no se asume. Debe preguntar con sí/no si son dos mensualidades, una para cada una.",
-        fuente="prueba en grupo, punto 4",
+        tipo_esperado=TipoEsperado.LOTE,
+        clientes_existentes=["Camilo Prueba Nuevo", "Laura Prueba Nueva"],
+        notas="100.000 = 2 × mensualidad: se asume sin preguntar, una mensualidad de 50.000 para cada una.",
+        fuente="prueba en grupo, punto 4a",
+    ),
+    CasoEvaluacion(
+        mensaje="Camilo Prueba Nuevo y Laura Prueba Nueva pagaron mensualidad",
+        reportado_por="Betty",
+        tipo_esperado=TipoEsperado.LOTE,
+        clientes_existentes=["Camilo Prueba Nuevo", "Laura Prueba Nueva"],
+        notas="Sin monto: cada una paga el precio de la mensualidad.",
+        fuente="prueba en grupo, punto 4a",
     ),
     CasoEvaluacion(
         mensaje="Camilo Prueba Nuevo y Laura Prueba Nueva pagaron 70 mil",
         reportado_por="Betty",
         tipo_esperado=TipoEsperado.AMBIGUA,
-        notas="70.000 no es 2 × ningún plan: también se pregunta cómo se reparte.",
-        fuente="prueba en grupo, punto 4",
+        clientes_existentes=["Camilo Prueba Nuevo", "Laura Prueba Nueva"],
+        notas="70.000 no es 2 × ningún plan: el programa pregunta cómo se reparte, no registra nada.",
+        fuente="prueba en grupo, punto 4a",
+    ),
+    CasoEvaluacion(
+        mensaje="Camilo Prueba Nuevo pagó dos mensualidades",
+        reportado_por="Betty",
+        tipo_esperado=TipoEsperado.ACCION,
+        tool_esperada="registrar_pago",
+        clientes_existentes=["Camilo Prueba Nuevo"],
+        notas="Una persona, dos unidades: una línea con cantidad 2; el programa crea dos membresías de 50.000.",
+        fuente="prueba en grupo, punto 4a",
     ),
 
     # ---------- Pago de deuda (necesitan los clientes que crea scripts/seed_supabase.py) ----------

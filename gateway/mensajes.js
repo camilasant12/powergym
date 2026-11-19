@@ -71,6 +71,25 @@ export function payloadMeta({ telefono, texto, timestamp, id, cita = null }) {
   }
 }
 
+/** ¿Es un audio o nota de voz? (no se entiende todavía: solo se avisa) */
+export function esAudio(contenido) {
+  return Boolean(contenido?.audioMessage)
+}
+
+/** ¿Es una imagen (foto, captura, comprobante)? Tampoco se entiende todavía: se guarda y se avisa. */
+export function esImagen(contenido) {
+  return Boolean(contenido?.imageMessage)
+}
+
+/** Lo que se manda a la API cuando llega un audio o una imagen: sin texto, solo para que quede registrado. */
+export function payloadMedia({ telefono, timestamp, id, tipo }) {
+  return {
+    entry: [{ changes: [{ value: { messages: [{
+      id, from: telefono, type: tipo, timestamp: String(timestamp), [tipo]: {},
+    }] } }] }],
+  }
+}
+
 /** Texto que debe escribir el bot en el grupo, o null si no debe decir nada. */
 export function textoDeRespuesta(respuestaApi) {
   const r = respuestaApi?.respuesta
@@ -84,8 +103,15 @@ export function textosExtra(respuestaApi) {
 }
 
 // Reacción que la API pide poner al mensaje cuando no hay texto que escribir. Solo las conocidas.
-const REACCIONES_VALIDAS = new Set(['✅', '❓'])
+const REACCIONES_VALIDAS = new Set(['✅', '❓', '🎧'])
 export function reaccionDeRespuesta(respuestaApi) {
   const r = respuestaApi?.reaccion
   return typeof r === 'string' && REACCIONES_VALIDAS.has(r) ? r : null
+}
+
+/** BOT_ESCUCHA: ¿el gateway manda al bot los mensajes del grupo? Por defecto sí. "0", "false", "no" u "off" lo apagan
+ *  (queda solo con los envíos automáticos: recordatorios y reporte del día). */
+export function botEscuchaActivo(valor) {
+  if (valor === undefined || valor === null) return true
+  return !['0', 'false', 'no', 'off'].includes(String(valor).trim().toLowerCase())
 }

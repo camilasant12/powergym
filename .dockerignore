@@ -1,0 +1,19 @@
+# NADA de secretos ni de cosas que el bot no usa
+.env
+.env.*
+.git
+.venv
+.pytest_cache
+__pycache__
+*.pyc
+web
+gateway
+tests
+evals
+scripts
+Docs
+Datasets
+alembic
+alembic.ini
+docker-compose.yml
+.DS_Store

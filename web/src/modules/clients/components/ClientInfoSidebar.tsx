@@ -6,18 +6,7 @@ import {
   type Client,
   type CatalogEntry,
 } from "@/modules/clients";
-
-function calculateAge(birthDate: string) {
-  const birth = new Date(birthDate);
-  const today = new Date();
-  let age = today.getFullYear() - birth.getFullYear();
-  const hasHadBirthdayThisYear =
-    today.getMonth() > birth.getMonth() ||
-    (today.getMonth() === birth.getMonth() &&
-      today.getDate() >= birth.getDate());
-  if (!hasHadBirthdayThisYear) age -= 1;
-  return age;
-}
+import { ClientEditHistory, OriginNote, type ClientTrace } from "@/modules/trace";
 
 function formatDateTime(d: string) {
   return new Date(d).toLocaleString("es-CO", {
@@ -42,10 +31,12 @@ export function ClientInfoSidebar({
   client,
   documentTypes,
   genderTypes,
+  trace,
 }: {
   client: Client;
   documentTypes: CatalogEntry[];
   genderTypes: CatalogEntry[];
+  trace: ClientTrace;
 }) {
   const documentTypeName = client.dni_type
     ? (documentTypes.find((d) => d.code === client.dni_type)?.name ??
@@ -79,7 +70,6 @@ export function ClientInfoSidebar({
               : null
           }
         />
-        <Field label="Correo" value={client.email} />
         <Field
           label="Teléfono"
           value={client.phone ? <ContactLinks phone={client.phone} /> : null}
@@ -88,16 +78,7 @@ export function ClientInfoSidebar({
           label="Teléfono alternativo"
           value={client.alternative_phone}
         />
-        <Field
-          label="Fecha de nacimiento"
-          value={
-            client.birth_date
-              ? `${new Date(client.birth_date).toLocaleDateString("es-CO")} (${calculateAge(client.birth_date)} años)`
-              : null
-          }
-        />
         <Field label="Género" value={genderName} />
-        <Field label="Dirección" value={client.address} />
         <Field
           label="Cliente desde"
           value={new Date(client.created_at).toLocaleDateString("es-CO")}
@@ -107,6 +88,12 @@ export function ClientInfoSidebar({
           value={formatDateTime(client.updated_at)}
         />
       </dl>
+
+      <div className="flex flex-col gap-3 border-t pt-4">
+        <p className="text-xs font-medium">Origen</p>
+        <OriginNote origin={trace.created} what="Cliente" />
+        <ClientEditHistory edits={trace.edits} />
+      </div>
 
       <div className="flex flex-col gap-2">
         <EditClientDialog

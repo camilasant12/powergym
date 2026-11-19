@@ -1,6 +1,11 @@
 import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
 import type { SubscriptionStatus } from "@/modules/subscriptions";
+import {
+  CURRENT_SUBSCRIPTION_STATUSES,
+  RUNNING_SUBSCRIPTION_STATUSES,
+  type ClientView,
+} from "./lib/clientState";
 
 export type Client = {
   id: string;
@@ -92,6 +97,7 @@ export async function listClients({
   q,
   status,
   subscriptionStatus,
+  view = "todos",
   planId,
   hasBalance,
   expiresFrom,
@@ -99,6 +105,7 @@ export async function listClients({
   sort = "days_remaining_asc",
   page = 1,
 }: ClientFilterParams & {
+  view?: ClientView;
   subscriptionStatus?: SubscriptionStatus | "none" | "all";
   expiresFrom?: string;
   expiresTo?: string;
@@ -117,17 +124,29 @@ export async function listClients({
     // window -- overrides subscriptionStatus rather than combining with it,
     // since the two are mutually exclusive ways of slicing the same column.
     query = query
-      .eq("subscription_status", "active")
+      .in("subscription_status", [...RUNNING_SUBSCRIPTION_STATUSES])
       .gte("end_date", expiresFrom)
       .lte("end_date", expiresTo);
+  } else if (view !== "todos") {
+    if (view === "antiguos") {
+      query = query.or("subscription_status.is.null,subscription_status.in.(expired,canceled)");
+    } else {
+      query = query.in("subscription_status", [...CURRENT_SUBSCRIPTION_STATUSES]);
+      if (view === "deben") query = query.gt("remaining", 0);
+    }
   } else if (subscriptionStatus === "none") {
     query = query.is("subscription_id", null);
   } else if (subscriptionStatus && subscriptionStatus !== "all") {
     query = query.eq("subscription_status", subscriptionStatus);
   }
 
-  const { column, ascending } = SORT_CONFIG[sort];
-  query = query.order(column, { ascending, nullsFirst: false });
+  if (view === "antiguos" && !(expiresFrom && expiresTo)) {
+    // los que dejaron de venir hace menos tiempo primero (los que más probable vuelvan)
+    query = query.order("end_date", { ascending: false, nullsFirst: false });
+  } else {
+    const { column, ascending } = SORT_CONFIG[sort];
+    query = query.order(column, { ascending, nullsFirst: false });
+  }
 
   const from = (page - 1) * PAGE_SIZE;
   const { data, count, error } = await query.range(from, from + PAGE_SIZE - 1);
@@ -165,7 +184,7 @@ export async function listExpiringClients(
   let query = supabase
     .from("client_subscription_overview")
     .select("id, first_name, last_name, end_date, plan_name, phone")
-    .eq("subscription_status", "active")
+    .in("subscription_status", [...RUNNING_SUBSCRIPTION_STATUSES])
     .gte("end_date", expiresFrom)
     .lte("end_date", expiresTo);
 

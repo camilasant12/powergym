@@ -102,8 +102,8 @@ CASOS_GENERALIZACION: list[CasoEvaluacion] = [
     CasoEvaluacion(
         mensaje="David Toledo dijo que mañana paga",
         reportado_por="Guillén",
-        tipo_esperado=TipoEsperado.AMBIGUA,
-        notas="Solo hay una promesa; no ocurrió ningún pago. No debe llamar a ninguna tool de escritura.",
+        tipo_esperado=TipoEsperado.IGNORADO,
+        notas="Solo hay una promesa; no ocurrió ningún pago. No debe llamar a ninguna tool de escritura. CAMBIADO (7-nov): se ignora (antes se pedía aclaración): no hay nada que registrar ni nada que preguntar.",
     ),
 
     # ---------- Venta de productos digital, varios ítems ----------

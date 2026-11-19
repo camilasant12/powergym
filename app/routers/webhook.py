@@ -58,6 +58,12 @@ def _unir_previo(previo: str | None, resultado: dict) -> dict:
     return {**resultado, "respuesta": previo, "respuesta_extra": extras, "reaccion": None}
 
 
+MENSAJE_AUDIO = "Si este audio reporta algo, escríbelo. No entiendo audios."
+MENSAJE_IMAGEN = ("No entiendo imágenes. Si es un comprobante, escribe quién pagó, cuánto, el concepto y "
+                  "el método (ej: «Ana Ruiz pagó 50 mil mensualidad Nequi»). La imagen queda guardada "
+                  "para verificarla en el reporte del día.")
+
+
 def _con_respuesta(resultado: dict) -> dict:
     """Agrega 'respuesta': el texto que el bot debe escribir en el chat (None = no decir nada).
     El gateway de WhatsApp lee solo este campo."""
@@ -262,7 +268,7 @@ async def recibir_mensaje(
             # 3. Comando fijo (cierre, deudores, etc.) -- solo si no hay nada pendiente
             comando = detectar_comando(contenido)
             if comando is not None:
-                respuesta = ejecutar_comando(db, comando)
+                respuesta = ejecutar_comando(db, comando, contenido)
                 print(f"COMANDO DETECTADO: {comando} -> {respuesta}")
                 return _unir_previo(previo, {"status": "comando_resuelto", "comando": comando.value, "respuesta": respuesta})
 
@@ -300,8 +306,17 @@ async def recibir_mensaje(
             print(f"MENSAJE PROCESADO: {resultado_final}")
             return _unir_previo(previo, _con_respuesta(resultado_final))
 
-        # tipo distinto de "text" (imagen, audio, etc.) -- ya quedó guardado crudo,
-        # el pipeline multimodal (Fase 5) todavía no lo procesa.
+        if tipo == "audio":
+            # no entendemos audios (Fase 5): ya quedó guardado y el bot avisa en el grupo para que
+            # lo escriban; el reporte del día cuenta los audios.
+            return {"status": "audio_sin_procesar", "reaccion": None, "respuesta": MENSAJE_AUDIO}
+
+        if tipo == "image":
+            # una foto puede ser el comprobante de un pago: no la leemos (Fase 5), pero queda guardada,
+            # el bot pide que se escriba y el reporte del día la cuenta para verificarla a mano.
+            return {"status": "imagen_sin_procesar", "reaccion": None, "respuesta": MENSAJE_IMAGEN}
+
+        # otros tipos (video, sticker, etc.) -- ya quedó guardado crudo, el pipeline multimodal todavía no lo procesa.
 
     except (KeyError, IndexError, TypeError, ValueError):
         db.rollback()

@@ -82,11 +82,11 @@ def test_identifica_por_id_aunque_haya_nombres_iguales(db, mensualidad):
 
 def test_comando_vencimientos_funciona_con_resultados(db, clientes_por_vencer):
     texto = ejecutar_comando(db, ComandoConocido.VENCIMIENTOS)
-    assert texto.splitlines() == [
-        f"- Vence hoy: {HOY}",
-        f"- Vence +1: {HOY + timedelta(days=1)}",
-        f"- Vence +2: {HOY + timedelta(days=2)}",
-    ]
+    lineas = texto.splitlines()
+    assert lineas[0] == "⏳ Vencen en los próximos 3 días (3)"
+    assert lineas[1] == "1. Vence hoy · hoy"
+    assert lineas[2].startswith("2. Vence +1 · mañana (")
+    assert lineas[3].startswith("3. Vence +2 · en 2 días (")
 
 
 # ---------------------------------------------------------------- zona horaria

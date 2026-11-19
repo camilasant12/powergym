@@ -13,6 +13,7 @@ import {
   SubscriptionsSection,
 } from "@/modules/subscriptions";
 import { listBankAccounts } from "@/modules/bank-accounts";
+import { getClientTrace } from "@/modules/trace";
 
 export default async function ClientDetailPage({
   params,
@@ -29,6 +30,7 @@ export default async function ClientDetailPage({
     plans,
     paymentTypes,
     allBankAccounts,
+    trace,
   ] = await Promise.all([
     getClient(id).catch(() => null),
     listDocumentTypes(),
@@ -37,6 +39,7 @@ export default async function ClientDetailPage({
     listActivePlansWithPrice(),
     listPaymentTypes(),
     listBankAccounts(),
+    getClientTrace(id),
   ]);
 
   if (!client) notFound();
@@ -51,6 +54,7 @@ export default async function ClientDetailPage({
           client={client}
           documentTypes={documentTypes}
           genderTypes={genderTypes}
+          trace={trace}
         />
 
         <div>
@@ -61,6 +65,8 @@ export default async function ClientDetailPage({
             paymentTypes={paymentTypes}
             bankAccounts={activeBankAccounts}
             allBankAccounts={allBankAccounts}
+            origins={trace.subscriptions}
+            changes={trace.subscriptionChanges}
           />
         </div>
       </div>

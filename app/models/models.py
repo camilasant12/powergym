@@ -161,7 +161,7 @@ class Deuda(Base):
     cliente: Mapped["Cliente"] = relationship()  # <- AGREGAR ESTA LÍNEA
 
 # Las tres tablas siguientes (mensajes, acciones pendientes, aclaraciones) viven en Supabase, en las
-# tablas que crea la migración 0041 (nombres en inglés). Aquí se conservan los nombres en español de
+# tablas que crea la migración 0054 (nombres en inglés). Aquí se conservan los nombres en español de
 # los campos en Python; el primer argumento de mapped_column es el nombre real de la columna.
 class MensajeRaw(Base):
     __tablename__ = "whatsapp_messages"

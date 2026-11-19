@@ -3,7 +3,7 @@ from decimal import Decimal
 from sqlalchemy import func as sqlfunc
 from sqlalchemy.orm import Session
 from app.models.models import (
-    Aclaracion, Cliente, Deuda, EstadoAclaracion, EstadoDeuda, EstadoPago, Evento, Pago,
+    Aclaracion, Cliente, Deuda, EstadoAclaracion, EstadoDeuda, EstadoPago, Evento, MensajeRaw, Pago,
 )
 from app.services import fechas
 from app.services.aclaraciones import get_aclaraciones_pendientes_del_dia
@@ -196,6 +196,73 @@ def datos_dia_local(db: Session, fecha: date) -> dict:
     }
 
 
+_NOMBRE_CATEGORIA = {
+    "GYM": "Membresías", "MEMBERSHIP_PAYMENT": "Membresías",
+    "PRODUCTO": "Productos", "PRODUCT_SALE": "Productos",
+}
+
+
+def texto_cierre(cierre: dict) -> str:
+    """
+    El cierre de caja redactado POR EL PROGRAMA (no por el modelo): siempre sale con la misma forma
+    y las cifras vienen tal cual de la base. "Movimientos" = pagos de membresía + ventas de productos.
+    """
+    fecha = cierre.get("fecha") or fechas.hoy()
+    titulo = f"💰 Cierre de caja — {fecha.strftime('%d/%m/%Y')}"
+    movimientos = int(cierre.get("cantidad_pagos") or 0)
+    if movimientos == 0:
+        return f"{titulo}\nHoy no se ha registrado ningún pago."
+    lineas = [titulo, f"Total: {pesos(cierre['total_general'])} · {movimientos} movimientos"]
+    if cierre.get("por_metodo_pago"):
+        lineas.append("Por método: " + " · ".join(
+            f"{m.capitalize()} {pesos(v)}" for m, v in cierre["por_metodo_pago"].items()))
+    categorias = {}
+    for clave, v in (cierre.get("por_categoria") or {}).items():
+        nombre = _NOMBRE_CATEGORIA.get(str(clave).upper(), str(clave).capitalize())
+        categorias[nombre] = categorias.get(nombre, 0) + v
+    if categorias:
+        lineas.append("Por categoría: " + " · ".join(f"{n} {pesos(v)}" for n, v in categorias.items()))
+    por_aclarar = int(cierre.get("pendientes_de_aclaracion") or 0)
+    if por_aclarar:
+        lineas.append(f"⚠️ {por_aclarar} pagos por aclarar no están en este total.")
+    return "\n".join(lineas)
+
+
+def _lineas_pagos(datos: dict, vacio: str) -> list[str]:
+    """Los pagos del día con su número (P45), uno por línea, y el total por método."""
+    pagos, cierre = datos["pagos"], datos["cierre"]
+    if not pagos:
+        return [f"💰 {vacio}"]
+    lineas = [f"💰 Pagos ({len(pagos)}) · total {pesos(cierre['total_general'])}"]
+    for p in pagos:
+        por_aclarar = " ⚠️ por aclarar" if p["por_aclarar"] else ""
+        lineas.append(
+            f"P{p['numero']} · {p['hora']} · {p['cliente']} · {p['concepto']} {pesos(p['monto'])} · "
+            f"{p['metodo']} · {p['reportado_por']}{por_aclarar}"
+        )
+    if cierre["por_metodo_pago"]:
+        lineas.append("Por método: " + " · ".join(
+            f"{m.capitalize()} {pesos(v)}" for m, v in cierre["por_metodo_pago"].items()))
+    return lineas
+
+
+def texto_pagos_dia(db: Session, fecha: date | None = None) -> str:
+    """Quién pagó un día: la lista de pagos (cliente, concepto, monto, método), no solo el total."""
+    fecha = fecha or fechas.hoy()
+    datos = gym.datos_dia(db, fecha)
+    cuando = "hoy" if fecha == fechas.hoy() else f"del {fecha.strftime('%d/%m/%Y')}"
+    if not datos["pagos"]:
+        return f"💰 No se registraron pagos {cuando}."
+    return "\n".join([f"💰 Pagos {cuando}"] + _lineas_pagos(datos, "")[0:])
+
+
+def _mensajes_del_dia(db: Session, fecha: date, tipo: str) -> int:
+    inicio, fin = fechas.limites_del_dia(fecha)
+    return (db.query(sqlfunc.count(MensajeRaw.id))
+            .filter(MensajeRaw.tipo == tipo, MensajeRaw.timestamp >= inicio, MensajeRaw.timestamp < fin)
+            .scalar() or 0)
+
+
 def generar_reporte_dia(db: Session, fecha: date | None = None) -> str:
     """
     El reporte de fin de día: todo lo que se hizo, con el número de cada cosa
@@ -212,19 +279,7 @@ def generar_reporte_dia(db: Session, fecha: date | None = None) -> str:
     pagos, anulados, deudas = datos["pagos"], datos["anulados"], datos["deudas"]
 
     lineas.append("")
-    if pagos:
-        lineas.append(f"💰 Pagos ({len(pagos)}) · total {pesos(cierre['total_general'])}")
-        for p in pagos:
-            por_aclarar = " ⚠️ por aclarar" if p["por_aclarar"] else ""
-            lineas.append(
-                f"P{p['numero']} · {p['hora']} · {p['cliente']} · {p['concepto']} {pesos(p['monto'])} · "
-                f"{p['metodo']} · {p['reportado_por']}{por_aclarar}"
-            )
-        if cierre["por_metodo_pago"]:
-            lineas.append("Por método: " + " · ".join(
-                f"{m.capitalize()} {pesos(v)}" for m, v in cierre["por_metodo_pago"].items()))
-    else:
-        lineas.append("💰 No se registraron pagos hoy.")
+    lineas += _lineas_pagos(datos, "No se registraron pagos hoy.")
 
     # --- anulaciones hechas hoy (aunque el pago sea de otro día)
     if anulados:
@@ -265,5 +320,15 @@ def generar_reporte_dia(db: Session, fecha: date | None = None) -> str:
                    f" ({'hoy' if m['dias_restantes'] == 0 else str(m['dias_restantes']) + ' d'})"
                    for m in por_vencer]
 
-    lineas += ["", "Para anular un pago: anular P<número>"]
+    audios = _mensajes_del_dia(db, fecha, "audio")
+    imagenes = _mensajes_del_dia(db, fecha, "image")
+    if audios:
+        lineas += ["", f"🎧 {audios} audio{'s' if audios != 1 else ''} sin procesar hoy — "
+                       "escúchalos y revisa si traían un pago"]
+
+    if imagenes:
+        lineas += ["", f"🧾 {imagenes} {'imágenes' if imagenes != 1 else 'imagen'} por verificar (comprobantes)",
+                   "⚠️ SI ALGUNO DE ESTOS PAGOS NO ENTRÓ A LA CUENTA, ANÚLALO, PORQUE YA ESTÁ REGISTRADO."]
+
+    lineas += ["", "Para anular un pago: anular P<número> o Anular pago de: <nombre>"]
     return "\n".join(lineas)

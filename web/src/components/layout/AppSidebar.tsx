@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useTheme } from "next-themes";
 import {
+  CalendarCheck,
   CreditCard,
   Landmark,
   LayoutDashboard,
@@ -22,6 +23,7 @@ import {
   SidebarGroupContent,
   SidebarHeader,
   SidebarMenu,
+  SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarTrigger,
@@ -32,6 +34,7 @@ import { signOut } from "@/modules/auth";
 
 const NAV_LINKS = [
   { href: "/dashboard", label: "Inicio", icon: LayoutDashboard },
+  { href: "/today", label: "Hoy", icon: CalendarCheck },
   { href: "/clients", label: "Clientes", icon: Users },
   { href: "/plans", label: "Planes", icon: CreditCard },
 ];
@@ -52,9 +55,11 @@ const ADMIN_NAV_LINKS = [
 export function AppSidebar({
   fullName,
   isAdmin,
+  openDoubts = 0,
 }: {
   fullName: string;
   isAdmin: boolean;
+  openDoubts?: number;
 }) {
   const pathname = usePathname();
   const links = isAdmin ? [...NAV_LINKS, ...ADMIN_NAV_LINKS] : NAV_LINKS;
@@ -98,6 +103,9 @@ export function AppSidebar({
                       <link.icon />
                       <span>{link.label}</span>
                     </SidebarMenuButton>
+                    {link.href === "/today" && openDoubts > 0 && (
+                      <SidebarMenuBadge>{openDoubts}</SidebarMenuBadge>
+                    )}
                   </SidebarMenuItem>
                 );
               })}

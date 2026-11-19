@@ -33,7 +33,7 @@ def detectar_anulacion(texto: str) -> int | None:
 # los pagos de esa persona con su número para que escriba "Anular P293".
 _ANULAR_POR_NOMBRE = re.compile(
     r"^\s*(?:anular|anula|cancelar|cancela|borrar|borra|eliminar|elimina)\s+(?:el\s+|la\s+|un\s+|una\s+)?"
-    r"(?:pago|abono|mensualidad|membres[ií]a)\s+(?:de\s+|a\s+)?(?P<nombre>[^\d\n]{2,60}?)\s*$", re.IGNORECASE)
+    r"(?:pago|abono|mensualidad|membres[ií]a)\s+(?:de\s*:\s*|de\s+|a\s+)?(?P<nombre>[^\d\n]{2,60}?)\s*$", re.IGNORECASE)
 
 
 def detectar_anulacion_por_nombre(texto: str) -> str | None:

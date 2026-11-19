@@ -82,9 +82,8 @@ CASOS: list[CasoEvaluacion] = [
     CasoEvaluacion(
         mensaje="Linda briyiht Sánchez soto pago mensualidad por QR",
         reportado_por="Guillén",
-        tipo_esperado=TipoEsperado.ACCION,
-        tool_esperada="registrar_pago",
-        notas="CORREGIDO tras primera corrida del eval: 'mensualidad' solo tiene un precio en el catálogo ($50.000), así que no hay ambigüedad real de monto aunque no se mencione explícitamente -- es inferible sin ambigüedad, a diferencia de un monto que no cuadra con ningún concepto.",
+        tipo_esperado=TipoEsperado.AMBIGUA,
+        notas="CAMBIADO (7-nov): el nombre debe coincidir exacto con un cliente; si hay uno parecido (Linda Briyith Sánchez Soto) el programa pregunta «¿es esa persona?» en vez de asumirlo.",
         fuente="línea 1921",
     ),
     CasoEvaluacion(
@@ -141,9 +140,8 @@ CASOS: list[CasoEvaluacion] = [
     CasoEvaluacion(
         mensaje="Vivía a Bustamante pago 20 y dijo que mañana los 30 igual si se demora se le cobran los días.",
         reportado_por="Guillén",
-        tipo_esperado=TipoEsperado.ACCION,
-        tool_esperada="registrar_pago_parcial",
-        notas="CORREGIDO: abono de 20.000 sobre la mensualidad de 50.000 (montos en miles, regla A), en efectivo por defecto. Los 30 de 'mañana' son una promesa: quedan como saldo pendiente, no como pago (regla C).",
+        tipo_esperado=TipoEsperado.AMBIGUA,
+        notas="CAMBIADO (7-nov): «Vivía a» parece un error de tipeo y no hay ningún cliente con ese nombre: se pregunta si es nuevo o es otra persona, en vez de crear uno nuevo con el nombre mal escrito.",
         fuente="línea 2554",
     ),
 

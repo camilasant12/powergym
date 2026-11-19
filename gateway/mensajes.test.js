@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  numeroDeJid, telefonoDelAutor, extraerTexto, citaDe, segundos, payloadMeta, textoDeRespuesta, textosExtra, reaccionDeRespuesta,
+  numeroDeJid, telefonoDelAutor, extraerTexto, citaDe, segundos, payloadMeta, textoDeRespuesta, textosExtra, reaccionDeRespuesta, esAudio, esImagen, payloadMedia, botEscuchaActivo,
 } from './mensajes.js'
 
 test('numeroDeJid limpia dispositivo y dominio', () => {
@@ -56,6 +56,7 @@ test('textoDeRespuesta solo habla si hay respuesta', () => {
 test('reaccionDeRespuesta solo acepta las reacciones conocidas', () => {
   assert.equal(reaccionDeRespuesta({ reaccion: '✅' }), '✅')
   assert.equal(reaccionDeRespuesta({ reaccion: '❓' }), '❓')
+  assert.equal(reaccionDeRespuesta({ reaccion: '🎧' }), '🎧')
   assert.equal(reaccionDeRespuesta({ reaccion: '💥' }), null)
   assert.equal(reaccionDeRespuesta({ reaccion: null }), null)
   assert.equal(reaccionDeRespuesta(undefined), null)
@@ -85,4 +86,33 @@ test('textosExtra devuelve los mensajes que van después de la respuesta', () =>
   assert.deepEqual(textosExtra({ respuesta_extra: ['❓ D14: ¿...?', '  ', 5] }), ['❓ D14: ¿...?'])
   assert.deepEqual(textosExtra({}), [])
   assert.deepEqual(textosExtra(null), [])
+})
+
+test('esAudio reconoce audios y notas de voz, no texto', () => {
+  assert.equal(esAudio({ audioMessage: { ptt: true } }), true)
+  assert.equal(esAudio({ conversation: 'hola' }), false)
+  assert.equal(esAudio(null), false)
+})
+
+test('esImagen reconoce fotos y no texto ni audios', () => {
+  assert.equal(esImagen({ imageMessage: { caption: 'comprobante' } }), true)
+  assert.equal(esImagen({ audioMessage: {} }), false)
+  assert.equal(esImagen(null), false)
+})
+
+test('payloadMedia arma un mensaje de audio o imagen sin texto', () => {
+  const a = payloadMedia({ telefono: '57300', timestamp: 5, id: 'A1', tipo: 'audio' }).entry[0].changes[0].value.messages[0]
+  assert.equal(a.type, 'audio')
+  assert.equal(a.text, undefined)
+  const i = payloadMedia({ telefono: '57300', timestamp: 6, id: 'I1', tipo: 'image' }).entry[0].changes[0].value.messages[0]
+  assert.equal(i.type, 'image')
+  assert.deepEqual(i.image, {})
+})
+
+test('botEscuchaActivo: escucha por defecto y se apaga con 0/false/no/off', () => {
+  assert.equal(botEscuchaActivo(undefined), true)
+  assert.equal(botEscuchaActivo(''), true)
+  assert.equal(botEscuchaActivo('1'), true)
+  assert.equal(botEscuchaActivo('true'), true)
+  for (const v of ['0', 'false', 'FALSE', 'no', 'off', ' Off ']) assert.equal(botEscuchaActivo(v), false, v)
 })

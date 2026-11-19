@@ -26,7 +26,7 @@ def debe(monkeypatch):
 
 def test_una_deuda_nueva_de_alguien_que_ya_debe_avisa_que_se_suma(debe):
     t = describir_accion("registrar_deuda", {"cliente_id": 7, "monto": 6900}, db=object())
-    assert "ya debe $6900" in t and "se SUMA" in t and "$13800" in t and "responde no" in t
+    assert "ya debe $6.900" in t and "se SUMA" in t and "$13.800" in t and "responde no" in t
 
 
 def test_una_deuda_de_alguien_que_no_debe_nada_no_avisa(debe):
@@ -41,16 +41,16 @@ def test_un_cliente_nuevo_no_consulta_deudas(debe):
 
 def test_describe_el_pago_que_salda_y_el_que_deja_resto(debe):
     saldada = describir_accion("pagar_deuda", {"cliente_id": 7, "monto": 6900, "metodo_pago": "EFECTIVO"}, db=object())
-    assert "pago de $6900" in saldada and "queda saldada" in saldada
+    assert "pago de $6.900" in saldada and "queda saldada" in saldada
     parcial = describir_accion("pagar_deuda", {"cliente_id": 7, "monto": 2000, "metodo_pago": "NEQUI"}, db=object())
-    assert "debe $6900" in parcial and "quedaría debiendo $4900" in parcial and "NEQUI" in parcial
+    assert "debe $6.900" in parcial and "quedaría debiendo $4.900" in parcial and "NEQUI" in parcial
 
 
 def test_validar_pago_de_deuda(debe):
     assert validar_pago_deuda(object(), "pagar_deuda", {"cliente_id": 7, "monto": 6900}) is None
     assert validar_pago_deuda(object(), "pagar_deuda", {"cliente_id": 7, "monto": 100}) is None
     mas = validar_pago_deuda(object(), "pagar_deuda", {"cliente_id": 7, "monto": 9000})
-    assert "debe $6900" in mas and "más de lo que debe" in mas
+    assert "debe $6.900" in mas and "más de lo que debe" in mas
     debe["total"] = Decimal("0")
     sin = validar_pago_deuda(object(), "pagar_deuda", {"cliente_id": 7, "monto": 500})
     assert "no tiene deudas" in sin

@@ -1,0 +1,16 @@
+# Bot de Power Gym. Despliegue: fly deploy --config fly.bot.toml
+app = "powergym-bot"
+primary_region = "sea"   # Seattle: la más cercana al Supabase del hermano (West US, Oregón)
+
+[build]
+
+[env]
+  GYM_BACKEND = "supabase"
+  CONFIRMAR_ACCIONES = "true"
+  # Las claves (DATABASE_URL, SUPABASE_*, ANTHROPIC_API_KEY, WHATSAPP_*) van como "secrets", nunca aquí.
+
+# Sin [http_service]: el bot NO queda público; solo el gateway lo alcanza por la red privada de Fly.
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

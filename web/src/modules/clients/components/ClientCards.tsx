@@ -1,9 +1,8 @@
 import Link from "next/link";
 import { Card } from "@/components/ui/card";
 import type { ClientWithSubscription } from "../queries";
-import { StatusBadge } from "@/components/shared/StatusBadge";
 import { LinkPendingIndicator } from "@/components/shared/LinkPendingIndicator";
-import { SubscriptionStatusBadge } from "@/modules/subscriptions";
+import { ClientStateBadge } from "../lib/clientState";
 import { ContactLinks } from "./ContactLinks";
 import { daysRemainingClass } from "../lib/daysRemainingClass";
 import { GenderIcon } from "../lib/genderIcon";
@@ -39,7 +38,7 @@ export function ClientCards({
                 <LinkPendingIndicator className="ml-1.5" />
               </Link>
             </div>
-            <StatusBadge isActive={client.is_active} />
+            <ClientStateBadge client={client} />
           </div>
           <div className="flex flex-col gap-1 text-sm text-muted-foreground">
             {client.dni_number && (
@@ -52,11 +51,6 @@ export function ClientCards({
               <div className="flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5">
                   {client.plan_name}
-                  {client.subscription_status && (
-                    <SubscriptionStatusBadge
-                      status={client.subscription_status}
-                    />
-                  )}
                 </span>
                 {client.days_remaining != null &&
                   client.days_remaining >= 0 &&
@@ -87,7 +81,9 @@ export function ClientCards({
               </span>
             )}
           </div>
-          {client.subscription_status === "active" && client.end_date && (
+          {(client.subscription_status === "active" ||
+            client.subscription_status === "pending_payment") &&
+            client.end_date && (
             <div className="flex items-center justify-end gap-1.5 pt-1">
               <ReminderActions
                 firstName={client.first_name}

@@ -2,6 +2,7 @@ import re
 # app/services/agente_tools.py
 from datetime import date
 from decimal import Decimal
+from app.services.formato import pesos
 from sqlalchemy.orm import Session
 # Todo acceso a datos del gimnasio pasa por gym: según GYM_BACKEND usa la base local o Supabase
 from app.services.gym import (
@@ -94,6 +95,16 @@ TOOLS = [
         },
     },
     {
+        "name": "get_pagos_del_dia",
+        "description": "Lista TODOS los pagos de un día (quién pagó, concepto, monto y método). Úsala para '¿quién pagó hoy/ayer/el 11?'. Para el total de caja usa get_cierre_diario.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "fecha": {"type": "string", "description": "Fecha YYYY-MM-DD. Si se omite, es hoy."}
+            },
+        },
+    },
+    {
         "name": "get_cierre_diario",
         "description": "Consulta el cierre de caja de un día (por defecto hoy), desglosado por método de pago y categoría.",
         "input_schema": {
@@ -132,7 +143,7 @@ TOOLS = [
                         "properties": {
                             "tipo": {"type": "string", "enum": ["MEMBERSHIP_PAYMENT", "PRODUCT_SALE"]},
                             "monto": {"type": "number", "description": "SOLO si el mensaje dice una cifra para esta línea. Si no la dice, no la mandes ni la calcules: el sistema usa el precio del catálogo."},
-                            "cantidad": {"type": "integer", "description": "Unidades de este concepto (3 rutinas → 3). Si no se dice, es 1. El sistema calcula cantidad × precio."},
+                            "cantidad": {"type": "integer", "description": "Unidades de este concepto (3 rutinas → 3; 2 mensualidades de UNA persona → 2, el sistema crea una membresía por cada una). Si no se dice, es 1. El sistema calcula cantidad × precio."},
                             "tipo_membresia_id": {"type": "integer"},
                             "producto_servicio_id": {"type": "integer"},
                         },
@@ -254,9 +265,12 @@ TOOLS = [
 
 
 TOOLS_LECTURA = {"buscar_cliente", "get_membresia_estado", "get_customer_balance", "get_pagos_cliente",
-                  "listar_clientes_con_deudas", "obtener_membresias_por_vencer", "get_cierre_diario"}
+                  "listar_clientes_con_deudas", "obtener_membresias_por_vencer", "get_cierre_diario", "get_pagos_del_dia"}
 
 TOOLS_ESCRITURA = {"registrar_pago", "registrar_pago_parcial", "registrar_deuda", "pagar_deuda"}
+# lecturas cuya respuesta redacta el programa (consultas.py)
+TOOLS_CONSULTA = {"get_membresia_estado", "get_customer_balance", "get_pagos_cliente",
+                  "listar_clientes_con_deudas", "obtener_membresias_por_vencer", "get_cierre_diario", "get_pagos_del_dia"}
 # TOOLS_CIERRE, junto a TOOLS_LECTURA y TOOLS_ESCRITURA
 TOOLS_CIERRE = {"responder_consulta", "pedir_aclaracion", "ignorar"}
 
@@ -316,8 +330,14 @@ def ejecutar_tool(db: Session, nombre_tool: str, argumentos: dict, mensaje_origi
         fecha = argumentos.get("fecha")
         return get_cierre_diario(db, fecha=date.fromisoformat(fecha) if fecha else None)
 
+    elif nombre_tool == "get_pagos_del_dia":
+        from app.services.reportes import texto_pagos_dia
+        fecha = argumentos.get("fecha")
+        return {"texto": texto_pagos_dia(db, date.fromisoformat(fecha) if fecha else None)}
+
     elif nombre_tool == "crear_cliente":
-        cliente = crear_cliente(db, nombre=argumentos["nombre"], telefono=argumentos.get("telefono"))
+        cliente = crear_cliente(db, nombre=argumentos["nombre"], telefono=argumentos.get("telefono"),
+                                reportado_por=argumentos.get("reportado_por"), mensaje_original=mensaje_original)
         return {"cliente_id": cliente.id, "nombre": cliente.nombre}
 
     elif nombre_tool == "registrar_pago":
@@ -404,8 +424,15 @@ def completar_montos(db: Session, nombre_tool: str, argumentos: dict) -> dict:
         for linea in args["lineas"]:
             linea = dict(linea)
             cantidad = linea.pop("cantidad", None)
+            precio = precio_de(linea.get("tipo"), linea.get("tipo_membresia_id"), linea.get("producto_servicio_id"))
+            if linea.get("tipo") == "MEMBERSHIP_PAYMENT" and precio is not None and (cantidad or 1) > 1:
+                # "pagó dos mensualidades": una membresía por unidad (cada una a su precio), no una sola de 100.000.
+                # Si el mensaje dijo el monto, solo se reparte cuando es exactamente cantidad × precio.
+                if linea.get("monto") is None or Decimal(str(linea["monto"])) == Decimal(str(cantidad)) * precio:
+                    todas_calculadas = todas_calculadas and linea.get("monto") is None
+                    lineas.extend({**linea, "monto": _numero(precio)} for _ in range(int(cantidad)))
+                    continue
             if linea.get("monto") is None:
-                precio = precio_de(linea.get("tipo"), linea.get("tipo_membresia_id"), linea.get("producto_servicio_id"))
                 if precio is not None:
                     linea["monto"] = _numero(Decimal(str(cantidad or 1)) * precio)
             else:
@@ -424,6 +451,25 @@ def completar_montos(db: Session, nombre_tool: str, argumentos: dict) -> dict:
             args["monto_esperado"] = _numero(precio)
 
     return args
+
+
+def resolver_cliente_exacto(db: Session, entrada: dict) -> dict:
+    """
+    Si el modelo mandó solo el nombre y ese nombre es EXACTAMENTE el de un único cliente (sin contar mayúsculas ni
+    tildes), el programa lo convierte en cliente_id: nunca se crea un duplicado ni queda a la suerte del modelo.
+    Si hay varios con ese nombre, o ninguno, no toca nada (eso lo resuelven las preguntas de nombre).
+    """
+    nombre = entrada.get("cliente_nombre")
+    if entrada.get("cliente_id") or not nombre:
+        return entrada
+    from app.services.clientes import normalizar_nombre
+    exactos = [c for c in buscar_cliente(db, nombre_buscado=nombre)
+               if normalizar_nombre(c.nombre) == normalizar_nombre(nombre)]
+    if len(exactos) != 1:
+        return entrada
+    resuelta = {k: v for k, v in entrada.items() if k != "cliente_nombre"}
+    resuelta["cliente_id"] = exactos[0].id
+    return resuelta
 
 
 def validar_cliente_referencia(argumentos: dict) -> str | None:
@@ -510,14 +556,56 @@ def restaurar_monto(nombre_tool: str, argumentos: dict, texto: str) -> dict:
     lineas = argumentos.get("lineas") or []
     if len(lineas) != 1 or lineas[0].get("tipo") != "MEMBERSHIP_PAYMENT" or lineas[0].get("monto") is not None:
         return argumentos
-    sin_pregunta = "\n".join(l for l in (texto or "").splitlines() if not l.startswith("Pregunta que se hizo"))
-    montos = set(montos_en_texto(sin_pregunta))
+    montos = set(montos_en_texto(_sin_pregunta(texto)))
     if len(montos) != 1:
         return argumentos
     nuevo = dict(argumentos)
     nuevo["lineas"] = [{**lineas[0], "monto": montos.pop()}]
     nuevo.pop("monto_total", None)
     return nuevo
+
+
+def _sin_pregunta(texto: str) -> str:
+    return "\n".join(l for l in (texto or "").splitlines() if not l.startswith("Pregunta que se hizo"))
+
+
+def _persona_de(entrada: dict):
+    return entrada.get("cliente_id") or (entrada.get("cliente_nombre") or "").strip().lower() or None
+
+
+def repartir_pagos_de_varias_personas(db: Session, pagos: list[dict], texto: str) -> dict:
+    """
+    "Ana y Luis pagaron mensualidad" / "Ana y Luis pagaron 100 mil": cada persona paga SU precio del catálogo y el
+    programa (no el modelo) lo reparte y lo comprueba. Se aplica cuando el mensaje trae pagos de 2 o más personas
+    distintas y el modelo no puso montos por línea.
+      - sin monto en el mensaje: cada una paga el precio de su concepto;
+      - un solo monto: tiene que ser exactamente la suma de esos precios; si no ("70 mil" para dos mensualidades),
+        no se registra nada y se pregunta cómo se reparte;
+      - varios montos en el mensaje: no se toca (cada persona dijo el suyo).
+    Devuelve {"aplica": bool, "pregunta": str | None}.
+    """
+    from app.services.formato import pesos
+    no = {"aplica": False, "pregunta": None}
+    if len(pagos) < 2 or len({_persona_de(p) for p in pagos}) < 2:
+        return no
+    total = Decimal("0")
+    for p in pagos:
+        lineas = p.get("lineas") or []
+        if not lineas or any(l.get("monto") is not None for l in lineas):
+            return no
+        calculado = completar_montos(db, "registrar_pago", p)
+        if calculado.get("monto_total") is None:
+            return no
+        total += Decimal(str(calculado["monto_total"]))
+    dichos = set(montos_en_texto(_sin_pregunta(texto)))
+    if len(dichos) > 1:
+        return no
+    if not dichos or Decimal(next(iter(dichos))) == total:
+        return {"aplica": True, "pregunta": None}
+    dicho = next(iter(dichos))
+    return {"aplica": True, "pregunta": (
+        f"Dijiste {pesos(dicho)} para {len(pagos)} personas, pero lo que pagarían según el catálogo suma {pesos(total)}. "
+        f"¿Cómo se reparte? Dime cuánto pagó cada una y por qué concepto.")}
 
 
 def como_abono(db: Session, nombre_tool: str, entrada: dict) -> tuple[str, dict] | None:
@@ -573,7 +661,7 @@ def validar_pago_deuda(db: Session, nombre_tool: str, argumentos: dict) -> str |
     if debe <= 0:
         return f"{nombre} no tiene deudas registradas. ¿Qué pagó exactamente (mensualidad, rutina, otro)?"
     if monto > debe:
-        return (f"{nombre} debe ${_numero(debe)} y el pago es de ${_numero(monto)}, más de lo que debe. "
+        return (f"{nombre} debe {pesos(debe)} y el pago es de {pesos(monto)}, más de lo que debe. "
                 "¿Qué pagó exactamente?")
     return None
 
@@ -615,31 +703,31 @@ def describir_accion(tool: str, argumentos: dict, db: Session | None = None) -> 
         lineas_texto = []
         for linea in argumentos.get("lineas", []):
             nombre = _nombre_concepto(db, linea) or ("membresía" if linea["tipo"] == "MEMBERSHIP_PAYMENT" else "producto")
-            lineas_texto.append(f"{nombre}: ${linea['monto']}")
+            lineas_texto.append(f"{nombre}: {pesos(linea['monto'])}")
         
-        return (f"registrar un pago de ${argumentos['monto_total']}{quien} "
+        return (f"registrar un pago de {pesos(argumentos['monto_total'])}{quien} "
                 f"por {argumentos['metodo_pago']} ({', '.join(lineas_texto)}){_desde(argumentos)}")
     elif tool == "registrar_deuda":
-        texto = f"registrar una deuda de ${argumentos['monto']}{quien}"
+        texto = f"registrar una deuda de {pesos(argumentos['monto'])}{quien}"
         ya_debe = total_deuda(db, argumentos.get("cliente_id")) if db is not None else Decimal("0")
         if ya_debe > 0:
             nueva = ya_debe + Decimal(str(argumentos["monto"]))
-            texto += (f". ⚠️ Esa persona ya debe ${_numero(ya_debe)}: esta deuda se SUMA y quedaría debiendo "
-                      f"${_numero(nueva)}. Si es la misma deuda que ya está registrada, responde no")
+            texto += (f". ⚠️ Esa persona ya debe {pesos(ya_debe)}: esta deuda se SUMA y quedaría debiendo "
+                      f"{pesos(nueva)}. Si es la misma deuda que ya está registrada, responde no")
         return texto
     elif tool == "pagar_deuda":
         monto = Decimal(str(argumentos["monto"]))
-        texto = f"registrar un pago de ${_numero(monto)}{quien} a su deuda por {argumentos.get('metodo_pago') or 'EFECTIVO'}"
+        texto = f"registrar un pago de {pesos(monto)}{quien} a su deuda por {argumentos.get('metodo_pago') or 'EFECTIVO'}"
         debe = total_deuda(db, argumentos.get("cliente_id")) if db is not None else Decimal("0")
         if debe > 0:
             resto = debe - monto
             texto += (" (con eso queda saldada)" if resto <= 0
-                      else f" (debe ${_numero(debe)}, le quedaría debiendo ${_numero(resto)})")
+                      else f" (debe {pesos(debe)}, le quedaría debiendo {pesos(resto)})")
         return texto
     elif tool == "registrar_pago_parcial":
         faltante = argumentos["monto_esperado"] - argumentos["monto_pagado"]
-        return (f"registrar un abono de ${argumentos['monto_pagado']}{quien} por {argumentos['metodo_pago']} "
-                f"(de ${argumentos['monto_esperado']} esperados, quedaría debiendo ${faltante}){_desde(argumentos)}")
+        return (f"registrar un abono de {pesos(argumentos['monto_pagado'])}{quien} por {argumentos['metodo_pago']} "
+                f"(de {pesos(argumentos['monto_esperado'])} esperados, quedaría debiendo {pesos(faltante)}){_desde(argumentos)}")
     elif tool == "crear_cliente":
         return f"crear un cliente nuevo: {argumentos['nombre']}"
     return "ejecutar una operación"

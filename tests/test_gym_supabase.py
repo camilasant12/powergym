@@ -183,3 +183,16 @@ def test_pago_con_fecha_inicio_y_telefono_para_cliente_nuevo(api):
     pago = next(c for c in llamadas if c[0] == "bot_register_payment")
     assert pago[1]["p_lines"][0]["start_date"] == "2026-10-14"
     assert pago[1]["p_client_number"] == 9
+
+
+def test_cliente_nuevo_lleva_quien_lo_reporto_y_el_mensaje(api):
+    # trazabilidad: el evento "cliente creado" del panel muestra quién lo pidió y con qué mensaje
+    llamadas, resp = api
+    resp["bot_create_client"] = {"number": 4, "name": "Pedro Nuevo"}
+    resp["bot_register_payment"] = {"client_number": 4, "entries": [{"kind": "payment", "number": 51}]}
+    gym.registrar_pago(None, None, Decimal("50000"), MetodoPago.EFECTIVO,
+                       [{"tipo": TipoPago.GYM, "monto": Decimal("50000"), "tipo_membresia_id": 1}],
+                       "Betty", "Pedro Nuevo pagó 50 mil", cliente_nombre="Pedro Nuevo")
+    crear = next(c for c in llamadas if c[0] == "bot_create_client")
+    assert crear[1]["p_reported_by"] == "Betty"
+    assert crear[1]["p_original_message"] == "Pedro Nuevo pagó 50 mil"

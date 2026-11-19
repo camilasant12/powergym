@@ -1,0 +1,17 @@
+# Gateway de WhatsApp. Despliegue (desde la carpeta gateway/): fly deploy
+app = "powergym-gateway"
+primary_region = "sea"   # Seattle: la más cercana al Supabase del hermano (West US, Oregón)
+
+[build]
+
+[env]
+  API_URL = "http://powergym-bot.internal:8000/webhook"
+  # GROUP_JID va como secret (se obtiene en el modo descubrimiento)
+
+[mounts]
+  source = "wa_auth"
+  destination = "/data"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

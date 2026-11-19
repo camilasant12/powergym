@@ -273,3 +273,62 @@ def test_anular_un_pago_desde_el_grupo(monkeypatch):
         Base.metadata.drop_all(engine)
     assert "solo esa persona o un admin" in de_nana["respuesta"] and tras_nana == EstadoPago.CONFIRMADO
     assert "Anulé P1" in de_guillen["respuesta"] and tras_guillen == EstadoPago.ANULADO
+
+
+def test_audio_se_guarda_y_el_bot_avisa_que_no_entiende(monkeypatch):
+    """Un audio no se entiende: queda guardado y el bot avisa por texto (sin llamar al agente)."""
+    def no_debe_llamarse(*a, **k):
+        raise AssertionError("un audio no debe llegar al agente")
+    monkeypatch.setattr(webhook, "procesar_mensaje_con_agente", no_debe_llamarse)
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine)
+
+    def override_get_db():
+        with session_factory() as db:
+            yield db
+
+    payload = {"entry": [{"changes": [{"value": {"messages": [{
+        "id": "AUD1", "from": "573001234567", "type": "audio", "timestamp": "1788048000", "audio": {}}]}}]}]}
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        response = TestClient(app).post("/webhook", json=payload)
+        with session_factory() as db:
+            assert db.query(MensajeRaw).one().tipo == "audio"
+    finally:
+        app.dependency_overrides.clear()
+        Base.metadata.drop_all(engine)
+
+    assert response.json() == {"status": "audio_sin_procesar", "reaccion": None,
+                               "respuesta": "Si este audio reporta algo, escríbelo. No entiendo audios."}
+
+
+def test_imagen_se_guarda_y_el_bot_pide_que_la_escriban(monkeypatch):
+    """Una foto (¿comprobante?) no se lee: queda guardada, el bot pide los datos escritos y no llama al agente."""
+    def no_debe_llamarse(*a, **k):
+        raise AssertionError("una imagen no debe llegar al agente")
+    monkeypatch.setattr(webhook, "procesar_mensaje_con_agente", no_debe_llamarse)
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine)
+
+    def override_get_db():
+        with session_factory() as db:
+            yield db
+
+    payload = {"entry": [{"changes": [{"value": {"messages": [{
+        "id": "IMG1", "from": "573001234567", "type": "image", "timestamp": "1788048000", "image": {}}]}}]}]}
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        response = TestClient(app).post("/webhook", json=payload)
+        with session_factory() as db:
+            assert db.query(MensajeRaw).one().tipo == "image"
+    finally:
+        app.dependency_overrides.clear()
+        Base.metadata.drop_all(engine)
+
+    r = response.json()
+    assert r["status"] == "imagen_sin_procesar" and r["reaccion"] is None
+    assert "No entiendo imágenes" in r["respuesta"] and "quién pagó, cuánto" in r["respuesta"]
