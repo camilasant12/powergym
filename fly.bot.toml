@@ -1,6 +1,6 @@
 # Bot de Power Gym. Despliegue: fly deploy --config fly.bot.toml
 app = "powergym-bot"
-primary_region = "sea"   # Seattle: la más cercana al Supabase del hermano (West US, Oregón)
+primary_region = "sjc"   # San José (California): costa oeste, cerca del Supabase del hermano (Oregón). "sea" ya no admite máquinas nuevas
 
 [build]
 

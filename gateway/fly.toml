@@ -1,6 +1,6 @@
 # Gateway de WhatsApp. Despliegue (desde la carpeta gateway/): fly deploy
 app = "powergym-gateway"
-primary_region = "sea"   # Seattle: la más cercana al Supabase del hermano (West US, Oregón)
+primary_region = "sjc"   # San José (California): costa oeste, cerca del Supabase del hermano (Oregón). "sea" ya no admite máquinas nuevas
 
 [build]
 
