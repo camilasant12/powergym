@@ -243,7 +243,7 @@ def test_responder_una_duda_por_su_numero(monkeypatch):
     finally:
         app.dependency_overrides.clear()
         Base.metadata.drop_all(engine)
-    assert primera["respuesta"] == "D1 sigue pendiente: ¿Y el concepto?"
+    assert primera["respuesta"].startswith("D1 sigue pendiente: ¿Y el concepto?")
     assert tras_primera == EstadoAclaracion.PENDIENTE
     assert segunda["status"] == "esperando_confirmacion" and "¿Confirmas?" in segunda["respuesta"]
     assert tras_segunda == EstadoAclaracion.PENDIENTE      # se cierra al confirmar la propuesta, no antes

@@ -92,7 +92,8 @@ def test_si_sigue_sin_quedar_claro_la_duda_sigue_pendiente_con_la_pregunta_nueva
     r = agente.resolver_duda(db, a.id, "50 mil", TEL, "Guillén")
     db.refresh(a)
     assert a.estado == EstadoAclaracion.PENDIENTE and a.pregunta_generada == "¿Y el concepto?"
-    assert r["mensaje_bot"] == f"D{a.id} sigue pendiente: ¿Y el concepto?"
+    assert r["mensaje_bot"].startswith(f"D{a.id} sigue pendiente: ¿Y el concepto?")
+    assert f"D{a.id} descartar" in r["mensaje_bot"]
 
 
 def test_una_respuesta_que_no_tiene_que_ver_deja_la_duda_pendiente(db, monkeypatch):

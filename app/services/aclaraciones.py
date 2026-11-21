@@ -148,7 +148,7 @@ _PREGUNTA = re.compile(r"^\s*(?:cu[aá]ndo|cu[aá]nto|cu[aá]nta|cu[aá]ntos|qui
 
 # "D26 resuelta", "D26 cerrar", "D26 ignorar": cerrar la duda a mano, sin registrar nada
 _CIERRE_MANUAL = re.compile(
-    r"^\s*(?:la\s+)?(?:duda\s+)?(?:resuelta|resuelto|cerrada|cerrar|cierra|ignorar|ignora|cancelar|cancela|descartar|descarta|"
+    r"^\s*(?:la\s+)?(?:duda\s+)?(?:resuelta|resuelto|cerrada|cerrar|cierra|ignorar|ignora|cancelar|cancela|descartar|descartada|descartado|descarta|"
     r"olvidar|olvida)(?:\s+(?:la\s+)?duda)?\s*[.!]?\s*$", re.IGNORECASE)
 
 
@@ -216,17 +216,20 @@ def detectar_respuesta_duda(texto: str) -> tuple[int, str] | None:
 
 
 def guardar_dudas(db: Session, telefono: str, dudas: list[dict], reportado_por: str,
-                  mensaje_por_defecto: str | None = None) -> list[Aclaracion]:
+                  mensaje_por_defecto: str | None = None, mensaje_completo: bool = False) -> list[Aclaracion]:
     """
     Una Aclaracion por cada duda, para que cada una tenga su propio número y su propio estado.
     Cada duda guarda el fragmento del mensaje al que se refiere (texto_afectado); si no lo
     trae, el mensaje completo. Al responderla solo se reprocesa ese fragmento, no lo que
     ya quedó registrado.
+    Con mensaje_completo=True (no se propuso nada del mensaje: todo quedó en duda) se guarda el mensaje
+    entero, no el fragmento: si no, al contestar se pierde el nombre o el monto y la duda nunca se cierra.
     """
     return [
         guardar_aclaracion(
             db, telefono=telefono,
-            mensaje_original=d.get("texto_afectado") or mensaje_por_defecto or d["pregunta"],
+            mensaje_original=((mensaje_por_defecto if mensaje_completo else None)
+                              or d.get("texto_afectado") or mensaje_por_defecto or d["pregunta"]),
             pregunta_generada=d["pregunta"], reportado_por=reportado_por,
         )
         for d in dudas
@@ -237,3 +240,36 @@ def unir_preguntas(dudas: list[dict]) -> str:
     if len(dudas) == 1:
         return dudas[0]["pregunta"]
     return "Necesito aclarar:\n" + "\n".join(f"{i}) {d['pregunta']}" for i, d in enumerate(dudas, 1))
+
+
+# --- Filtro de charla: en un grupo real la gente conversa; solo lo que PARECE un reporte o una consulta llega al modelo ---
+
+_SENALES_DE_REPORTE = re.compile(
+    r"\b(pag\w*|abon\w*|deb\w*|deuda\w*|fi[aeoó]\w*|compr\w*|vend\w*|vendi\w*|cobr\w*|registr\w*|anul\w*|"
+    r"vence\w*|venci\w*|renov\w*|mil|lucas|luca|cliente\s+nuevo|nuevo\s+cliente|"
+    r"efectivo|nequi|daviplata|bancolombia|transfer\w*|qr|llave|datafono|"
+    r"cu[aá]nto|cu[aá]ndo|cu[aá]nta|cu[aá]ntos|cuenta|saldo|membres[ií]a\w*)\b",
+    re.IGNORECASE)
+
+
+def parece_reporte_o_consulta(texto: str, conceptos: list[str] | tuple[str, ...] = ()) -> bool:
+    """
+    ¿Este mensaje puede ser un pago, deuda, venta o consulta del gimnasio? Verdadero si trae una cifra, un verbo o
+    palabra de dinero, un signo de pregunta o un concepto del catálogo (mensualidad, rutina…). La charla del equipo
+    («Se apuntó a final de año», «jaja ya voy») no cumple nada de eso: ni se pasa al modelo ni el bot contesta.
+    Es un filtro conservador a propósito: un mensaje real siempre trae alguna de estas señales.
+    """
+    t = (texto or "").strip()
+    if not t:
+        return False
+    if re.search(r"\d", t) or "?" in t or "¿" in t:
+        return True
+    if _SENALES_DE_REPORTE.search(t):
+        return True
+    normal = _normalizar(t)
+    return any(c and _normalizar(c) in normal for c in conceptos)
+
+
+def filtro_de_charla_activo() -> bool:
+    """FILTRAR_CHARLA=false apaga el filtro (todo mensaje va al modelo, como antes)."""
+    return os.getenv("FILTRAR_CHARLA", "true").strip().lower() not in {"false", "0", "no", "off"}

@@ -16,8 +16,10 @@ from app.services.confirmaciones import (
 )
 from app.services.agente import manejar_resultado_agente, procesar_mensaje_con_agente, resolver_duda
 from app.services.aclaraciones import (
-    aclaraciones_para_respuesta_implicita, detectar_respuesta_duda, dudas_de_la_cita, parece_respuesta,
+    aclaraciones_para_respuesta_implicita, detectar_respuesta_duda, dudas_de_la_cita, filtro_de_charla_activo,
+    parece_reporte_o_consulta, parece_respuesta,
 )
+from app.services import gym
 from app.services.anulaciones import (
     ayuda_anular, detectar_anulacion, detectar_anulacion_por_nombre, manejar_anulacion,
 )
@@ -297,6 +299,24 @@ async def recibir_mensaje(
                     if resultado_final is not None:
                         print(f"RESPUESTA (SIN NÚMERO) A LAS DUDAS {[a.id for a in dudas_recientes]}: {resultado_final}")
                         return _unir_previo(previo, _con_respuesta(resultado_final))
+
+            # 3c. Charla del equipo: sin cifras, verbos de pago, conceptos del catálogo ni preguntas no hay nada
+            #     que registrar ni consultar. No se pasa al modelo y el bot calla (el mensaje ya quedó guardado).
+            if filtro_de_charla_activo():
+                try:
+                    cat = gym.catalogo(db)
+                    conceptos = [x["nombre"] for x in (cat["productos"] + cat["membresias"])]
+                except Exception:          # sin catálogo no se filtra: mejor preguntar de más que perder un pago
+                    conceptos = None
+                # un nombre suelto de cliente («Sharith Sáenz») no es charla: es un reporte incompleto y se pregunta
+                try:
+                    es_nombre = len(contenido.split()) <= 5 and bool(gym.buscar_cliente(db, contenido))
+                except Exception:
+                    es_nombre = True
+                if (conceptos is not None and not es_nombre
+                        and not parece_reporte_o_consulta(contenido, conceptos)):
+                    print(f"CHARLA IGNORADA (sin señales de reporte): {contenido[:60]!r}")
+                    return _unir_previo(previo, {"status": "ignorado", "motivo": "charla", "respuesta": None, "reaccion": None})
 
             # 4. Mensaje nuevo normal -- pasa al agente
             resultado_agente = procesar_mensaje_con_agente(db, contenido, reportado_por=reportado_por)

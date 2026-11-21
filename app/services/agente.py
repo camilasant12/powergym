@@ -1,5 +1,6 @@
 # app/services/agente.py
 import os
+import re
 import json
 from anthropic import Anthropic
 from sqlalchemy.orm import Session
@@ -257,12 +258,39 @@ def _armar_system(catalogo: dict) -> list:
     ]
 
  
-def _nombre_ya_confirmado(texto: str) -> bool:
-    """Estamos procesando la respuesta a la pregunta del NOMBRE ("Escribieron «…» y encontré a …"): ya se confirmó."""
-    return "Respuesta recibida" in texto and "Escribieron «" in texto
+_RESPUESTA_RECIBIDA = re.compile(r'Respuesta recibida:\s*"(.*)"\s*$', re.DOTALL)
+_PREGUNTA_HECHA = re.compile(r'Pregunta que se hizo:\s*"(.*?)"\s*\n\s*Respuesta recibida', re.DOTALL)
+_AFIRMACIONES = {"si", "sii", "siii", "ese", "esa", "ella", "el", "correcto", "claro", "exacto", "dale", "ok",
+                 "listo", "confirmo", "si ese", "si esa", "si ella", "si es", "si es ella", "si es ese"}
 
 
-def pregunta_nombre_parcial(db: Session, buscados: list[tuple[str, list[int]]], entrada: dict) -> str | None:
+def _nombre_ya_confirmado(texto: str, nombre_completo: str | None = None) -> bool:
+    """
+    Estamos procesando la respuesta a la pregunta del NOMBRE: ya se confirmó. Dos formas:
+    - la pregunta del programa ("Escribieron «…» y encontré a …");
+    - otra pregunta que ya nombraba a la persona («¿Mariana Villafrades Méndez o es otra persona?»), contestada con
+      un sí / «ese», o con el nombre completo. Sin esto, al responder «sí» el programa volvía a preguntar lo mismo.
+    """
+    if "Respuesta recibida" not in texto:
+        return False
+    if "Escribieron «" in texto:
+        return True
+    if not nombre_completo:
+        return False
+    respuesta = _RESPUESTA_RECIBIDA.search(texto)
+    if not respuesta:
+        return False
+    dicha = normalizar_nombre(respuesta.group(1))
+    completo = normalizar_nombre(nombre_completo)
+    if completo and set(completo.split()) <= set(dicha.split()):
+        return True                       # contestó con el nombre completo
+    pregunta = _PREGUNTA_HECHA.search(texto)
+    return bool(pregunta and completo in normalizar_nombre(pregunta.group(1))
+                and " ".join(dicha.split()) in _AFIRMACIONES)
+
+
+def pregunta_nombre_parcial(db: Session, buscados: list[tuple[str, list[int]]], entrada: dict,
+                            texto: str | None = None) -> str | None:
     """
     El nombre del cliente lo controla el programa, no el modelo: si el nombre escrito no es EXACTAMENTE el del
     cliente que se encontró (sin contar mayúsculas ni tildes), no se asume que es esa persona: se pregunta.
@@ -273,6 +301,8 @@ def pregunta_nombre_parcial(db: Session, buscados: list[tuple[str, list[int]]], 
         return None
     completo = gym.nombre_cliente(db, cid)
     if not completo:
+        return None
+    if texto and _nombre_ya_confirmado(texto, completo):
         return None
     escritos = [e for e, ids in buscados if cid in ids]
     if not escritos or any(normalizar_nombre(e) == normalizar_nombre(completo) for e in escritos):
@@ -414,7 +444,7 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
                 entrada = resolver_cliente_exacto(db, entrada)       # nombre idéntico a un único cliente -> su id
                 pregunta_cliente = validar_cliente_referencia(entrada) or validar_pago_deuda(db, tc.name, entrada)
                 pregunta_cliente = pregunta_cliente or (None if _nombre_ya_confirmado(texto)
-                                                         else pregunta_nombre_parcial(db, buscados, entrada))
+                                                         else pregunta_nombre_parcial(db, buscados, entrada, texto))
                 if pregunta_cliente:
                     dudas.append({"pregunta": pregunta_cliente, "texto_afectado": None})
                     continue
@@ -605,8 +635,9 @@ def manejar_resultado_agente(db: Session, resultado_agente: dict, telefono: str,
         # el agente no pudo procesar el mensaje (no es una duda sobre los datos): se avisa al momento
         return {"status": "no_procesado", "mensaje_bot": resultado_agente["contenido"]}
     dudas = resultado_agente.get("dudas") or [{"pregunta": resultado_agente["contenido"], "texto_afectado": None}]
+    # nada del mensaje se propuso: todo queda en duda, así que se guarda el mensaje ENTERO (con nombre y monto)
     creadas = guardar_dudas(db, telefono=telefono, dudas=dudas, reportado_por=reportado_por,
-                            mensaje_por_defecto=contenido)
+                            mensaje_por_defecto=contenido, mensaje_completo=True)
     resultado = {"status": "ambigua_guardada", "aclaraciones": [a.id for a in creadas]}
     if preguntar_dudas():
         resultado["mensaje_bot"] = formatear_preguntas(creadas)
@@ -657,7 +688,8 @@ def resolver_duda(db: Session, aclaracion_id: int, texto_respuesta: str, telefon
             aclaracion.pregunta_generada = resultado["contenido"]
             db.commit()
         return {"status": "duda_pendiente",
-                "mensaje_bot": f"D{aclaracion_id} sigue pendiente: {aclaracion.pregunta_generada}"}
+                "mensaje_bot": (f"D{aclaracion_id} sigue pendiente: {aclaracion.pregunta_generada}\n"
+                                f"Para descartarla sin registrar nada, escribe: D{aclaracion_id} descartar")}
 
     if confirmar_acciones() and not forzar_directo:
         # hay sí/no de por medio: la duda se cierra al confirmar, no antes
