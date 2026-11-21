@@ -307,6 +307,14 @@ def pregunta_nombre_parcial(db: Session, buscados: list[tuple[str, list[int]]], 
     escritos = [e for e, ids in buscados if cid in ids]
     if not escritos or any(normalizar_nombre(e) == normalizar_nombre(completo) for e in escritos):
         return None
+    # Nombre y apellido que están completos DENTRO del nombre de ese cliente («Mariana Méndez» dentro de
+    # «Mariana Villafrades Méndez»): la búsqueda ya descartó a los demás, así que no se pregunta. Con una sola
+    # palabra («Juliana») o con un error de tipeo («Julianna») sí se pregunta.
+    palabras_completo = set(normalizar_nombre(completo).split())
+    for e in escritos:
+        palabras = set(normalizar_nombre(e).split())
+        if len(palabras) >= 2 and palabras <= palabras_completo:
+            return None
     return (f"Escribieron «{escritos[0]}» y encontré a {completo}. ¿Es esa persona? Responde «sí», o dime el "
             f"nombre completo (o «cliente nuevo» si es otra persona).")
 
@@ -682,14 +690,20 @@ def resolver_duda(db: Session, aclaracion_id: int, texto_respuesta: str, telefon
         return None
 
     if resultado["tipo"] in ("ambigua", "ignorado", "consulta_resuelta"):
+        print(f"DUDA D{aclaracion_id} SIGUE PENDIENTE tras la respuesta {texto_respuesta!r}: "
+              f"{resultado['tipo']} -> {str(resultado.get('contenido'))[:300]!r}")
         if resultado["tipo"] == "ambigua" and reescribir_pregunta:
             # solo una respuesta explícita (D<n> o cita) cambia la pregunta: una respuesta «adivinada» sin número
             # no debe ensuciarla con texto de otro reporte
             aclaracion.pregunta_generada = resultado["contenido"]
             db.commit()
+        texto = f"D{aclaracion_id} sigue pendiente: {aclaracion.pregunta_generada}"
+        nueva = resultado.get("contenido") if resultado["tipo"] == "ambigua" else None
+        if nueva and not reescribir_pregunta and str(nueva).strip() != str(aclaracion.pregunta_generada).strip():
+            # contestaste a esa pregunta, pero ahora falta OTRA cosa: se dice cuál (sin guardarla en la duda)
+            texto += f"\nTodavía me falta: {str(nueva).strip()[:250]}"
         return {"status": "duda_pendiente",
-                "mensaje_bot": (f"D{aclaracion_id} sigue pendiente: {aclaracion.pregunta_generada}\n"
-                                f"Para descartarla sin registrar nada, escribe: D{aclaracion_id} descartar")}
+                "mensaje_bot": texto + f"\nPara descartarla sin registrar nada, escribe: D{aclaracion_id} descartar"}
 
     if confirmar_acciones() and not forzar_directo:
         # hay sí/no de por medio: la duda se cierra al confirmar, no antes

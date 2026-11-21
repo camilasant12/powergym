@@ -172,3 +172,37 @@ def test_un_nombre_suelto_de_cliente_no_es_charla(cliente_http, monkeypatch):
 def test_las_palabras_para_descartar_una_duda(texto):
     from app.services.aclaraciones import es_cierre_manual
     assert es_cierre_manual(texto)
+
+
+# --- nombre y apellido completos dentro del nombre de UN cliente: no se pregunta -----------------------
+def test_nombre_y_apellido_contenidos_no_se_preguntan(monkeypatch):
+    from app.services import agente
+    monkeypatch.setattr(agente.gym, "nombre_cliente", lambda db, cid: "Mariana Villafrades Mendez")
+    assert agente.pregunta_nombre_parcial(None, [("Mariana Méndez", [7])], {"cliente_id": 7}) is None
+
+
+def test_una_sola_palabra_si_se_pregunta(monkeypatch):
+    from app.services import agente
+    monkeypatch.setattr(agente.gym, "nombre_cliente", lambda db, cid: "Mariana Villafrades Mendez")
+    assert agente.pregunta_nombre_parcial(None, [("Mariana", [7])], {"cliente_id": 7})
+
+
+def test_un_error_de_tipeo_si_se_pregunta(monkeypatch):
+    from app.services import agente
+    monkeypatch.setattr(agente.gym, "nombre_cliente", lambda db, cid: "Mariana Villafrades Mendez")
+    assert agente.pregunta_nombre_parcial(None, [("Mariano Mendes", [7])], {"cliente_id": 7})
+
+
+def test_si_tras_contestar_falta_otra_cosa_el_bot_la_dice(db, monkeypatch):
+    from app.services import agente
+    a = guardar_dudas(db, TEL, [{"pregunta": "Escribieron «Mariana Méndez»… ¿Es esa persona?", "texto_afectado": None}],
+                      "Nana", mensaje_por_defecto="Rutina de Mariana Méndez", mensaje_completo=True)[0]
+    monkeypatch.setattr(agente, "procesar_respuesta_aclaracion",
+                        lambda db, aclaracion, texto, reportado_por: {
+                            "tipo": "ambigua", "contenido": "¿Cuánto pagó por la rutina?", "uso": {}})
+    r = agente.resolver_duda(db, a.id, "Si", TEL, "Nana", implicita=True, reescribir_pregunta=False)
+    assert "sigue pendiente: Escribieron «Mariana Méndez»" in r["mensaje_bot"]
+    assert "Todavía me falta: ¿Cuánto pagó por la rutina?" in r["mensaje_bot"]
+    assert f"D{a.id} descartar" in r["mensaje_bot"]
+    db.refresh(a)
+    assert a.pregunta_generada.startswith("Escribieron")        # la duda guardada no se ensucia
