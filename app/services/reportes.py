@@ -303,22 +303,15 @@ def generar_reporte_dia(db: Session, fecha: date | None = None) -> str:
         .order_by(Aclaracion.id.asc())
         .all()
     )
-    lineas.append("")
+    # Sin dudas abiertas ni resueltas hoy, no se muestra nada de dudas (el reporte se mantiene corto).
+    # Los vencimientos van en su propio mensaje de la mañana (ver mensaje_de_vencimientos).
+    if pendientes or resueltas:
+        lineas.append("")
     if pendientes:
         lineas.append(f"❓ Dudas pendientes ({len(pendientes)}) — responde con su número, ej: D{pendientes[0].id} 50 mil mensualidad")
         lineas += [f"D{a.id} · {a.reportado_por}: \"{a.mensaje_original}\" → {a.pregunta_generada}" for a in pendientes]
-    else:
-        lineas.append("❓ No hay dudas pendientes 🎉")
     if resueltas:
         lineas.append(f"✅ Resueltas hoy: " + ", ".join(f"D{a.id}" for a in resueltas))
-
-    # --- membresías por vencer
-    por_vencer = gym.obtener_membresias_por_vencer(db)
-    if por_vencer:
-        lineas += ["", f"⏳ Por vencer ({len(por_vencer)})"]
-        lineas += [f"{m['cliente_nombre']} · vence {m['fecha_fin'].strftime('%d/%m')}"
-                   f" ({'hoy' if m['dias_restantes'] == 0 else str(m['dias_restantes']) + ' d'})"
-                   for m in por_vencer]
 
     audios = _mensajes_del_dia(db, fecha, "audio")
     imagenes = _mensajes_del_dia(db, fecha, "image")
@@ -332,3 +325,13 @@ def generar_reporte_dia(db: Session, fecha: date | None = None) -> str:
 
     lineas += ["", "Para anular un pago: anular P<número> o Anular pago de: <nombre>"]
     return "\n".join(lineas)
+
+
+def mensaje_de_vencimientos(db: Session, dias: int = 3) -> str | None:
+    """
+    El aviso de la mañana con las membresías que vencen hoy y en los próximos días, aparte del reporte.
+    Si no vence ninguna devuelve None: no hay nada que enviar.
+    """
+    from app.services.consultas import texto_vencimientos
+    por_vencer = gym.obtener_membresias_por_vencer(db, days=dias)
+    return texto_vencimientos(por_vencer, dias) if por_vencer else None

@@ -41,10 +41,12 @@ const MAX_EDAD_SEG = Number(process.env.MAX_EDAD_MINUTOS ?? 15) * 60
 // Envíos automáticos al grupo (hora de Colombia; poner la hora en "off" apaga ese envío):
 //   - recordatorio de la mañana: pide el reporte de la jornada 5-9 am
 //   - recordatorio de la noche:  pide el reporte de la jornada 5-9 pm
+//   - vencimientos: aviso aparte con las membresías por vencer; si no vence ninguna, NO se manda
 //   - reporte del día: la API lo redacta; si no se registró nada, NO se manda (quedan los recordatorios)
 // Cada hora es un horario por día: "lun-vie=11:00,sab=12:00,dom=off" (o solo "11:00" para todos los días).
 // Los días que no aparecen no tienen envío: el domingo el gimnasio no abre.
 const REPORTE_URL = process.env.REPORTE_URL ?? API_URL.replace(/\/webhook\/?$/, '') + '/reportes/mensaje-del-dia'
+const VENCIMIENTOS_URL = process.env.VENCIMIENTOS_URL ?? API_URL.replace(/\/webhook\/?$/, '') + '/reportes/vencimientos'
 const VENTANA_RECORDATORIO_MIN = Number(process.env.VENTANA_RECORDATORIO_MINUTOS ?? 60)
 const ENVIOS = [
   {
@@ -55,7 +57,9 @@ const ENVIOS = [
     id: 'noche', horario: process.env.RECORDATORIO_NOCHE_HORA ?? 'lun-sab=21:00', ventanaMin: VENTANA_RECORDATORIO_MIN,
     texto: 'Por favor, envía el reporte de la noche.',
   },
-  { id: 'reporte', horario: process.env.REPORTE_HORA ?? 'lun-sab=22:00', ventanaMin: null, url: REPORTE_URL },
+  // Aviso de vencimientos, aparte del reporte: si no vence nadie, no se envía.
+  { id: 'vencimientos', horario: process.env.VENCIMIENTOS_HORA ?? 'lun-vie=05:00,sab=08:00', ventanaMin: VENTANA_RECORDATORIO_MIN, url: VENCIMIENTOS_URL },
+  { id: 'reporte', horario: process.env.REPORTE_HORA ?? 'lun-vie=23:00,sab=14:00', ventanaMin: null, url: REPORTE_URL },
 ]
 const ARCHIVO_ENVIOS = path.join(AUTH_DIR, 'ultimos_envios.json')
 const logger = pino({ level: process.env.LOG_LEVEL ?? 'warn' })
