@@ -41,7 +41,7 @@ const MAX_EDAD_SEG = Number(process.env.MAX_EDAD_MINUTOS ?? 15) * 60
 // Envíos automáticos al grupo (hora de Colombia; poner la hora en "off" apaga ese envío):
 //   - recordatorio de la mañana: pide el reporte de la jornada 5-9 am
 //   - recordatorio de la noche:  pide el reporte de la jornada 5-9 pm
-//   - vencimientos: aviso aparte con las membresías por vencer; si no vence ninguna, NO se manda
+//   - vencimientos: aviso aparte con las membresías que vencen HOY; si no vence ninguna, dice que nadie vence hoy
 //   - reporte del día: la API lo redacta; si no se registró nada, NO se manda (quedan los recordatorios)
 // Cada hora es un horario por día: "lun-vie=11:00,sab=12:00,dom=off" (o solo "11:00" para todos los días).
 // Los días que no aparecen no tienen envío: el domingo el gimnasio no abre.
@@ -57,7 +57,7 @@ const ENVIOS = [
     id: 'noche', horario: process.env.RECORDATORIO_NOCHE_HORA ?? 'lun-sab=21:00', ventanaMin: VENTANA_RECORDATORIO_MIN,
     texto: 'Por favor, envía el reporte de la noche.',
   },
-  // Aviso de vencimientos, aparte del reporte: si no vence nadie, no se envía.
+  // Aviso de vencimientos de hoy, aparte del reporte: se envía siempre (sin vencimientos: «Hoy no se le vence a nadie»).
   { id: 'vencimientos', horario: process.env.VENCIMIENTOS_HORA ?? 'lun-vie=05:00,sab=08:00', ventanaMin: VENTANA_RECORDATORIO_MIN, url: VENCIMIENTOS_URL },
   { id: 'reporte', horario: process.env.REPORTE_HORA ?? 'lun-vie=23:00,sab=14:00', ventanaMin: null, url: REPORTE_URL },
 ]
@@ -162,9 +162,12 @@ async function procesarMedia(sock, { telefono, tipo, id, timestamp, msg }) {
 
 async function textoAutomatico(envio, fecha) {
   if (!envio.url) return envio.texto
-  const res = await fetch(`${envio.url}?fecha=${fecha}&solo_si_hay_actividad=true`, { signal: AbortSignal.timeout(60_000) })
+  const url = new URL(envio.url)
+  url.searchParams.set('fecha', fecha)
+  url.searchParams.set('solo_si_hay_actividad', 'true')
+  const res = await fetch(url, { signal: AbortSignal.timeout(60_000) })
   if (!res.ok) throw new Error(`La API respondió ${res.status}`)
-  return (await res.json()).respuesta   // null si hoy no se registró nada
+  return (await res.json()).respuesta   // null si no hay nada que enviar (sin actividad)
 }
 
 function recordarEnvio(id, fecha) {
@@ -186,7 +189,7 @@ async function enviarAutomaticosSiToca() {
     try {
       const texto = await textoAutomatico(envio, fecha)
       if (!texto) {
-        console.log(`Envío "${envio.id}" del ${fecha}: no hay nada que enviar (no se registró actividad)`)
+        console.log(`Envío "${envio.id}" del ${fecha}: no hay nada que enviar (sin actividad)`)
       } else if (DRY_RUN) {
         console.log(`[DRY_RUN] mandaría al grupo (${envio.id}):\n${texto}\n`)
       } else {

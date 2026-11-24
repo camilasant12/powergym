@@ -38,9 +38,10 @@ def mensaje_del_dia(fecha: date | None = None, solo_si_hay_actividad: bool = Fal
 def vencimientos_del_dia(fecha: date | None = None, solo_si_hay_actividad: bool = True,
                          db: Session = Depends(get_db)):
     """
-    El aviso de vencimientos ya redactado (hoy y los próximos días); el gateway lo pide por la mañana.
-    Si no vence ninguna membresía, "respuesta" es null y no hay nada que enviar.
+    El aviso de vencimientos ya redactado (solo las que vencen hoy); el gateway lo pide por la mañana.
+    Si no vence ninguna, "respuesta" dice «Hoy no se le vence a nadie»: se envía igual.
     """
     from app.services import fechas
     dia = fecha or fechas.hoy()
     return {"fecha": dia.isoformat(), "respuesta": mensaje_de_vencimientos(db)}
+

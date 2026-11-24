@@ -1,3 +1,4 @@
+import re
 from datetime import date
 from decimal import Decimal
 from sqlalchemy import func as sqlfunc
@@ -294,24 +295,13 @@ def generar_reporte_dia(db: Session, fecha: date | None = None) -> str:
         lineas += [f"{d['cliente']} debe {pesos(d['monto'])}" + (f" ({d['concepto']})" if d.get("concepto") else "")
                    for d in deudas]
 
-    # --- dudas: las abiertas (de cualquier día) y las que se resolvieron hoy
+    # --- dudas abiertas. Sin dudas pendientes no se muestra nada de dudas, y las resueltas del día no se listan
+    #     (el reporte se mantiene corto). Los vencimientos van en su propio mensaje de la mañana.
     pendientes = get_aclaraciones_pendientes_del_dia(db)
-    resueltas = (
-        db.query(Aclaracion)
-        .filter(Aclaracion.estado == EstadoAclaracion.RESUELTA,
-                Aclaracion.resuelto_timestamp >= inicio, Aclaracion.resuelto_timestamp < fin)
-        .order_by(Aclaracion.id.asc())
-        .all()
-    )
-    # Sin dudas abiertas ni resueltas hoy, no se muestra nada de dudas (el reporte se mantiene corto).
-    # Los vencimientos van en su propio mensaje de la mañana (ver mensaje_de_vencimientos).
-    if pendientes or resueltas:
-        lineas.append("")
     if pendientes:
+        lineas.append("")
         lineas.append(f"❓ Dudas pendientes ({len(pendientes)}) — responde con su número, ej: D{pendientes[0].id} 50 mil mensualidad")
         lineas += [f"D{a.id} · {a.reportado_por}: \"{a.mensaje_original}\" → {a.pregunta_generada}" for a in pendientes]
-    if resueltas:
-        lineas.append(f"✅ Resueltas hoy: " + ", ".join(f"D{a.id}" for a in resueltas))
 
     audios = _mensajes_del_dia(db, fecha, "audio")
     imagenes = _mensajes_del_dia(db, fecha, "image")
@@ -327,11 +317,11 @@ def generar_reporte_dia(db: Session, fecha: date | None = None) -> str:
     return "\n".join(lineas)
 
 
-def mensaje_de_vencimientos(db: Session, dias: int = 3) -> str | None:
+def mensaje_de_vencimientos(db: Session) -> str:
     """
-    El aviso de la mañana con las membresías que vencen hoy y en los próximos días, aparte del reporte.
-    Si no vence ninguna devuelve None: no hay nada que enviar.
+    El aviso de la mañana: las membresías que vencen HOY, aparte del reporte. Se envía todos los días de
+    envío; si no vence ninguna, dice «Hoy no se le vence a nadie».
     """
     from app.services.consultas import texto_vencimientos
-    por_vencer = gym.obtener_membresias_por_vencer(db, days=dias)
-    return texto_vencimientos(por_vencer, dias) if por_vencer else None
+    por_vencer = gym.obtener_membresias_por_vencer(db, days=1)
+    return texto_vencimientos(por_vencer, 1) if por_vencer else "⏳ Hoy no se le vence a nadie."

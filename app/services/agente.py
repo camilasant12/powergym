@@ -354,6 +354,55 @@ def _personas_sin_atender(db: Session, buscados: list[tuple[str, list[int]]],
     return olvidados
 
 
+_NO_ES_NOMBRE = {"reporte", "total", "caja", "cierre", "turno", "pago", "pagos", "venta", "ventas", "efectivo",
+                 "qr", "nequi", "transferencia", "mañana", "manana", "noche", "hoy", "mensualidad", "quincena",
+                 "semana", "rutina", "rutinas", "agua", "aguas"}
+_TOKEN_DE_NOMBRE = re.compile(r"^[A-ZÁÉÍÓÚÜÑ][A-Za-zÁÉÍÓÚÜÑáéíóúüñ'.-]*$")
+
+
+def _lineas_sin_atender(texto: str, buscados: list[tuple[str, list[int]]], escrituras: list,
+                        dudas: list[dict]) -> list[dict]:
+    """
+    Red de seguridad para reportes de varias líneas: una línea que empieza con un nombre y trae cifras
+    («Cesar 5 rutina efectivo») debe terminar en una operación o en una duda. Si el modelo ni la buscó ni
+    preguntó, esa línea se perdería en silencio, y `_personas_sin_atender` no la ve porque solo vigila a
+    quienes el modelo buscó. Solo aplica a mensajes de 2 o más líneas; las líneas sin nombre al comienzo
+    («5 aguas», «Reporte de la mañana…») se dejan en paz. Devuelve una duda por línea olvidada.
+    """
+    lineas = [l.strip() for l in (texto or "").splitlines() if l.strip()]
+    if len(lineas) < 2:
+        return []
+    cubiertos = [n for n, _ in buscados] + [tc.input["cliente_nombre"] for tc in escrituras
+                                            if tc.input.get("cliente_nombre")]
+    texto_dudas = normalizar_nombre(" ".join(
+        f"{d['pregunta']} {d.get('texto_afectado') or ''}" for d in dudas))
+    olvidadas, vistas = [], set()
+    for linea in lineas:
+        if not re.search(r"\d", linea):
+            continue
+        cabeza = re.sub(r"^[^\w]+", "", re.split(r"[\d$]", linea, maxsplit=1)[0]).strip(" -·:()")
+        palabras = cabeza.split()
+        if not 1 <= len(palabras) <= 3 or palabras[0].lower() in _NO_ES_NOMBRE:
+            continue
+        if not all(_TOKEN_DE_NOMBRE.match(w) for w in palabras):
+            continue
+        nombre = " ".join(palabras)
+        if any(fuzz.WRatio(nombre, otro, processor=normalizar_nombre) >= 80 for otro in cubiertos):
+            continue
+        if fuzz.partial_ratio(normalizar_nombre(nombre), texto_dudas) >= 85:
+            continue
+        clave = normalizar_nombre(nombre)
+        if clave in vistas:
+            continue
+        vistas.add(clave)
+        olvidadas.append({
+            "pregunta": f"¿Qué registro para «{linea}»? No me quedó claro en el mensaje.",
+            "texto_afectado": linea,
+            "es_consulta": False,
+        })
+    return olvidadas
+
+
 def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, debug: bool = False) -> dict:
     """
     Envía el mensaje al agente. Devuelve un diccionario con:
@@ -474,6 +523,10 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
             if debug and olvidados:
                 print(f">>> personas sin operación ni duda: {[d['texto_afectado'] for d in olvidados]}")
             dudas += olvidados
+            lineas_olvidadas = _lineas_sin_atender(texto, buscados, escrituras, dudas)
+            if debug and lineas_olvidadas:
+                print(f">>> líneas sin operación ni duda: {[d['texto_afectado'] for d in lineas_olvidadas]}")
+            dudas += lineas_olvidadas
 
             if not acciones:
                 return {"tipo": "ambigua", "contenido": unir_preguntas(dudas), "dudas": dudas, "uso": uso}
@@ -504,6 +557,7 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
         if dudas_modelo and all(d["es_consulta"] for d in dudas_modelo):
             return {"tipo": "ambigua", "inmediata": True, "uso": uso, "contenido": unir_preguntas(dudas_modelo)}
         if dudas_modelo:
+            dudas_modelo = dudas_modelo + _lineas_sin_atender(texto, buscados, [], dudas_modelo)
             return {"tipo": "ambigua", "contenido": unir_preguntas(dudas_modelo), "dudas": dudas_modelo, "uso": uso}
 
         # 3b. CIERRE por mensaje sin relevancia. Va DESPUÉS de todo lo demás a propósito:

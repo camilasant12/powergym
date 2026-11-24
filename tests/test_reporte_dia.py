@@ -52,7 +52,7 @@ def test_el_reporte_incluye_deudas_y_dudas_con_su_estado(db, cliente):
     texto = generar_reporte_dia(db)
     assert "Deudas nuevas (1)" in texto and "debe $15.000 (rutina)" in texto
     assert f"Dudas pendientes (1)" in texto and f"D{pendiente.id} · Guillén" in texto
-    assert f"Resueltas hoy: D{resuelta.id}" in texto
+    assert "Resueltas hoy" not in texto and f"D{resuelta.id}" not in texto   # el reporte no lista las resueltas
 
 
 def test_sin_dudas_no_se_muestra_nada_de_dudas(db):

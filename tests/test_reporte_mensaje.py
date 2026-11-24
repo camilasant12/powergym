@@ -76,5 +76,14 @@ def test_vencimientos_es_un_mensaje_aparte(monkeypatch):
     assert "Vencen" in cuerpo["respuesta"] and "Ana Pérez" in cuerpo["respuesta"]
 
 
-def test_sin_vencimientos_no_hay_nada_que_enviar(monkeypatch):
-    assert _pedir_vencimientos(monkeypatch, [])["respuesta"] is None
+def test_sin_vencimientos_dice_que_hoy_no_se_vence_nadie(monkeypatch):
+    assert "Hoy no se le vence a nadie" in _pedir_vencimientos(monkeypatch, [])["respuesta"]
+
+
+def test_vencimientos_pide_solo_el_dia_de_hoy(monkeypatch):
+    from app.services import gym
+    pedidos = []
+    monkeypatch.setattr(gym, "obtener_membresias_por_vencer", lambda db, **k: pedidos.append(k) or [])
+    from app.services.reportes import mensaje_de_vencimientos
+    mensaje_de_vencimientos(None)
+    assert pedidos == [{"days": 1}]

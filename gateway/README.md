@@ -51,7 +51,7 @@ Si la sesión se cierra, borra esa carpeta y vuelve a escanear el QR.
 | `AGRUPAR_SEGUNDOS` | Segundos que espera antes de mandar a la API para juntar los mensajes seguidos de una misma persona en uno solo (una sola llamada a la IA). Por defecto `5`; `0` lo apaga. «sí», «no», `D12 …`, `anular P45`, respuestas de 1-2 palabras y las respuestas con cita no esperan ni se juntan |
 | `RECORDATORIO_MANANA_HORA` | Horario del mensaje «Por favor, envía el reporte de la mañana.» (jornada 5-9 am). Por defecto `lun-vie=11:00,sab=12:00` (domingo no abre, no se envía). Formato: `días=hora` separados por coma, días `lun mar mie jue vie sab dom` o rangos `lun-vie`; `dom=off` o dejar el día fuera lo apaga; una hora sola (`11:00`) vale para todos los días |
 | `RECORDATORIO_NOCHE_HORA` | Igual para «…de la noche.» (jornada 5-9 pm). Por defecto `lun-sab=21:00` |
-| `VENCIMIENTOS_HORA` | Horario del aviso de membresías por vencer (mensaje aparte del reporte). Por defecto `lun-vie=05:00,sab=08:00`. Si no vence ninguna, NO se envía. `off` lo apaga |
+| `VENCIMIENTOS_HORA` | Horario del aviso de membresías que vencen HOY (mensaje aparte del reporte). Por defecto `lun-vie=05:00,sab=08:00`. Si no vence ninguna, el mensaje dice «Hoy no se le vence a nadie». `off` lo apaga |
 | `REPORTE_HORA` | Horario del reporte general del día. Por defecto `lun-vie=23:00,sab=14:00`. Si ese día no se registró nada, NO se envía. `off` lo apaga |
 | `VENTANA_RECORDATORIO_MINUTOS` | Si el gateway estaba apagado, un recordatorio solo sale hasta estos minutos después de su hora (por defecto 60) |
 | `REPORTE_URL` | De dónde pide el reporte (por defecto, la misma API: `/reportes/mensaje-del-dia`). La fecha del último envío de cada mensaje queda en `AUTH_DIR/ultimos_envios.json` |
