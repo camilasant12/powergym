@@ -120,3 +120,18 @@ def test_dos_clientes_con_el_mismo_nombre_no_se_resuelve(db, monkeypatch):
         SimpleNamespace(id=1, nombre="Ana Gómez"), SimpleNamespace(id=2, nombre="Ana Gómez")])
     entrada = {"cliente_nombre": "Ana Gómez"}
     assert agente_tools.resolver_cliente_exacto(db, entrada) == entrada
+
+
+def test_cada_persona_con_el_mismo_monto_no_se_reparte(db, cat):
+    """«Diego rutina 5000» y «Karen rutina 5000»: son dos montos iguales, uno por persona, no un total para repartir."""
+    m, _, _ = cat
+    pagos = [_pago("Diego Bocanegra", m), _pago("Karen García", m)]
+    r = repartir_pagos_de_varias_personas(db, pagos, "Diego Bocanegra pagó 50000\nKaren García pagó 50000")
+    assert r["aplica"] is False and r["pregunta"] is None
+
+
+def test_un_solo_monto_para_dos_personas_sigue_preguntando(db, cat):
+    m, _, _ = cat
+    pagos = [_pago("Diego Bocanegra", m), _pago("Karen García", m)]
+    r = repartir_pagos_de_varias_personas(db, pagos, "Diego y Karen pagaron mensualidad 70 mil")
+    assert r["aplica"] is True and r["pregunta"]

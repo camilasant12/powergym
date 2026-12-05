@@ -14,6 +14,7 @@ import makeWASocket, {
   useMultiFileAuthState,
   DisconnectReason,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   extractMessageContent,
   isJidGroup,
   Browsers,
@@ -239,11 +240,32 @@ async function manejarMensajes(sock, { messages, type }) {
   }
 }
 
+// WhatsApp sube de vez en cuando la versión mínima del cliente web y rechaza con 405 las más viejas (pasó el
+// 1-dic-2026). La versión que publica Baileys puede ir atrasada, así que primero se pide la actual a
+// web.whatsapp.com; si falla, la de Baileys; y si todo falla, la que trae la librería.
+let ultimaVersionBuena
+async function versionDeWhatsApp() {
+  for (const [nombre, pedir] of [['web.whatsapp.com', fetchLatestWaWebVersion], ['Baileys', fetchLatestBaileysVersion]]) {
+    try {
+      const { version, isLatest } = await pedir()
+      if (isLatest) {
+        ultimaVersionBuena = version
+        console.log(`Versión de WhatsApp Web: ${version.join('.')} (${nombre})`)
+        return version
+      }
+    } catch (e) {
+      console.warn(`No pude pedir la versión a ${nombre}: ${e.message}`)
+    }
+  }
+  if (ultimaVersionBuena) console.warn(`Uso la última versión que funcionó: ${ultimaVersionBuena.join('.')}`)
+  return ultimaVersionBuena   // undefined: Baileys usa la suya
+}
+
 async function iniciar() {
   const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR)
-  const { version } = await fetchLatestBaileysVersion()
+  const version = await versionDeWhatsApp()
   const sock = makeWASocket({
-    version,
+    ...(version && { version }),
     auth: state,
     logger,
     browser: Browsers.ubuntu('Power Gym'),

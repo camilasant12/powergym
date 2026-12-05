@@ -530,10 +530,24 @@ _MONTO_EN_TEXTO = re.compile(
     re.IGNORECASE)
 
 
+# Un celular colombiano (10 dígitos que empiezan por 3, con o sin +57, espacios, puntos o guiones) o un número largo
+# detrás de «teléfono/cel/whatsapp…». El equipo manda el teléfono del cliente nuevo junto al pago: no es un monto.
+_TELEFONO = re.compile(
+    r"(?<![\d.,])(?:\+?57[\s-]?)?3\d{2}[\s.-]?\d{3}[\s.-]?\d{4}(?!\d)"
+    r"|\b(?:tel[eé]fono|tel|celular|cel|whatsapp|wpp|contacto)\b\D{0,20}?\d[\d\s+().-]{5,}\d",
+    re.IGNORECASE)
+
+
+def sin_telefonos(texto: str) -> str:
+    """El texto sin los números de teléfono, para que no se lean como montos ni como líneas de pago."""
+    return _TELEFONO.sub(" ", texto or "")
+
+
 def montos_en_texto(texto: str) -> list[int]:
-    """Los montos en pesos que el mensaje dice explícitamente (35 mil, $35.000, 35000, «35 de mensualidad»). Sin fechas."""
+    """Los montos en pesos que el mensaje dice explícitamente (35 mil, $35.000, 35000, «35 de mensualidad»). Sin fechas
+    ni teléfonos."""
     montos = []
-    for m in _MONTO_EN_TEXTO.finditer(texto or ""):
+    for m in _MONTO_EN_TEXTO.finditer(sin_telefonos(texto)):
         con_signo, mil, con_puntos, entero, corto = m.groups()
         if mil:
             valor = float(mil.replace(",", ".")) * 1000
@@ -581,7 +595,7 @@ def repartir_pagos_de_varias_personas(db: Session, pagos: list[dict], texto: str
       - sin monto en el mensaje: cada una paga el precio de su concepto;
       - un solo monto: tiene que ser exactamente la suma de esos precios; si no ("70 mil" para dos mensualidades),
         no se registra nada y se pregunta cómo se reparte;
-      - varios montos en el mensaje: no se toca (cada persona dijo el suyo).
+      - varios montos en el mensaje (distintos, o uno por persona aunque se repitan): no se toca (cada persona dijo el suyo).
     Devuelve {"aplica": bool, "pregunta": str | None}.
     """
     from app.services.formato import pesos
@@ -597,8 +611,11 @@ def repartir_pagos_de_varias_personas(db: Session, pagos: list[dict], texto: str
         if calculado.get("monto_total") is None:
             return no
         total += Decimal(str(calculado["monto_total"]))
-    dichos = set(montos_en_texto(_sin_pregunta(texto)))
-    if len(dichos) > 1:
+    montos_dichos = montos_en_texto(_sin_pregunta(texto))
+    dichos = set(montos_dichos)
+    # varios montos distintos, o al menos uno por persona aunque sean iguales («Ana rutina 5000» / «Luis rutina 5000»):
+    # cada persona dijo el suyo, no hay nada que repartir
+    if len(dichos) > 1 or len(montos_dichos) >= len(pagos):
         return no
     if not dichos or Decimal(next(iter(dichos))) == total:
         return {"aplica": True, "pregunta": None}

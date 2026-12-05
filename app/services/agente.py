@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.services.consultas import texto_de_lecturas
 from app.services.agente_tools import (
     TOOLS, TOOLS_ESCRITURA, TOOLS_CONSULTA, ejecutar_tool, validar_pago_deuda, formatear_confirmacion, formatear_confirmacion_lote,
-    completar_montos, validar_cliente_referencia, validar_montos_contra_catalogo, pregunta_monto_no_cuadra, como_abono, restaurar_monto, repartir_pagos_de_varias_personas, resolver_cliente_exacto,
+    completar_montos, validar_cliente_referencia, validar_montos_contra_catalogo, pregunta_monto_no_cuadra, como_abono, restaurar_monto, repartir_pagos_de_varias_personas, resolver_cliente_exacto, sin_telefonos,
 )
 from app.services.aclaraciones import (
     es_cierre_manual, formatear_preguntas, guardar_dudas, preguntar_dudas, resolver_aclaracion, unir_preguntas,
@@ -80,9 +80,10 @@ membresías, pagos, deudas y ventas de productos.
   rutina") aplica PRODUCTOS Y RUTINAS.
 - FECHA DE INICIO. Si el mensaje dice desde cuándo empieza o empezó la membresía ("inicio 14 de
   octubre", "empezó el 14", "desde el 14/10"), manda ese día en fecha_inicio (YYYY-MM-DD) en
-  registrar_pago o registrar_pago_parcial. Es un pago tardío: la fecha del pago sigue siendo hoy. Pasar
+  registrar_pago o registrar_pago_parcial. Una fecha escrita junto al pago de una membresía, aunque no
+  diga "inicio" ni "desde", es el día en que empieza esa membresía. Es un pago tardío: la fecha del pago sigue siendo hoy. Pasar
   una fecha escrita a YYYY-MM-DD no es calcular: usa el año de "Hoy es ..." (el anterior solo si de otra
-  forma sería futura). Si no menciona inicio, NO mandes fecha_inicio. Si la fecha es relativa o confusa
+  forma sería futura). Si no trae ninguna fecha, NO mandes fecha_inicio. Si la fecha es relativa o confusa
   ("hace una semana", "el lunes"), pide aclaración.
 - PAGAR UNA DEUDA. Si dicen que alguien "pagó" o "abonó" un monto SIN decir concepto ("Galindo pagó
   6.900", "Galindo abonó 3 mil") o que pagó "la deuda", busca a la persona con buscar_cliente. Si el
@@ -356,7 +357,10 @@ def _personas_sin_atender(db: Session, buscados: list[tuple[str, list[int]]],
 
 _NO_ES_NOMBRE = {"reporte", "total", "caja", "cierre", "turno", "pago", "pagos", "venta", "ventas", "efectivo",
                  "qr", "nequi", "transferencia", "mañana", "manana", "noche", "hoy", "mensualidad", "quincena",
-                 "semana", "rutina", "rutinas", "agua", "aguas"}
+                 "semana", "rutina", "rutinas", "agua", "aguas",
+                 # datos del cliente, no pagos
+                 "teléfono", "telefono", "tel", "celular", "cel", "whatsapp", "wpp", "contacto", "número", "numero",
+                 "cédula", "cedula", "cc", "documento", "dirección", "direccion", "correo", "email"}
 _TOKEN_DE_NOMBRE = re.compile(r"^[A-ZÁÉÍÓÚÜÑ][A-Za-zÁÉÍÓÚÜÑáéíóúüñ'.-]*$")
 
 
@@ -378,7 +382,7 @@ def _lineas_sin_atender(texto: str, buscados: list[tuple[str, list[int]]], escri
         f"{d['pregunta']} {d.get('texto_afectado') or ''}" for d in dudas))
     olvidadas, vistas = [], set()
     for linea in lineas:
-        if not re.search(r"\d", linea):
+        if not re.search(r"\d", sin_telefonos(linea)):   # sin cifras, o solo un teléfono: no es un pago
             continue
         cabeza = re.sub(r"^[^\w]+", "", re.split(r"[\d$]", linea, maxsplit=1)[0]).strip(" -·:()")
         palabras = cabeza.split()
