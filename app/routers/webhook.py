@@ -15,8 +15,10 @@ from app.services.confirmaciones import (
     procesar_respuesta_confirmacion, procesar_confirmacion_admin, rechazar_con_correccion,
 )
 from app.services.agente import manejar_resultado_agente, procesar_mensaje_con_agente, resolver_duda
+from app.services.transferencias import consumir_las_nombradas, contexto_de_transferencias
 from app.services.aclaraciones import (
     aclaraciones_para_respuesta_implicita, detectar_respuesta_duda, dudas_de_la_cita, filtro_de_charla_activo,
+    omitir_productos_activo, quitar_productos,
     parece_reporte_o_consulta, parece_respuesta,
 )
 from app.services import gym
@@ -300,6 +302,16 @@ async def recibir_mensaje(
                         print(f"RESPUESTA (SIN NÚMERO) A LAS DUDAS {[a.id for a in dudas_recientes]}: {resultado_final}")
                         return _unir_previo(previo, _con_respuesta(resultado_final))
 
+            # 3c0. Productos (agua, gatorade, proteínas…): no se registran ni se preguntan. Se quitan las líneas que
+            #      solo hablan de eso; si no queda nada, el bot calla. Cero tokens: se decide antes del modelo.
+            if omitir_productos_activo():
+                sin_productos = quitar_productos(contenido)
+                if sin_productos != contenido:
+                    print(f"PRODUCTOS OMITIDOS: {contenido[:80]!r}")
+                    if not sin_productos:
+                        return _unir_previo(previo, {"status": "ignorado", "motivo": "producto", "respuesta": None, "reaccion": None})
+                    contenido = sin_productos
+
             # 3c. Charla del equipo: sin cifras, verbos de pago, conceptos del catálogo ni preguntas no hay nada
             #     que registrar ni consultar. No se pasa al modelo y el bot calla (el mensaje ya quedó guardado).
             if filtro_de_charla_activo():
@@ -319,10 +331,16 @@ async def recibir_mensaje(
                     return _unir_previo(previo, {"status": "ignorado", "motivo": "charla", "respuesta": None, "reaccion": None})
 
             # 4. Mensaje nuevo normal -- pasa al agente
-            resultado_agente = procesar_mensaje_con_agente(db, contenido, reportado_por=reportado_por)
+            # Si acaba de avisarse una transferencia (o cita el aviso), el modelo sabe quién pagó cuando la respuesta
+            # no trae nombre («cliente nuevo, mensualidad por qr»). Solo se agrega la nota dentro de esa ventana.
+            nota = contexto_de_transferencias(cita=citado)
+            extra = {"contexto_extra": nota} if nota else {}
+            resultado_agente = procesar_mensaje_con_agente(db, contenido, reportado_por=reportado_por, **extra)
             resultado_final = manejar_resultado_agente(
                 db, resultado_agente, telefono=telefono, contenido=contenido, reportado_por=reportado_por
             )
+            if nota and resultado_final.get("status") == "esperando_confirmacion":
+                consumir_las_nombradas(resultado_final.get("mensaje_bot") or "")   # esa transferencia ya se atendió
             print(f"MENSAJE PROCESADO: {resultado_final}")
             return _unir_previo(previo, _con_respuesta(resultado_final))
 

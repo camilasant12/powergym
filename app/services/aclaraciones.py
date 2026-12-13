@@ -1,6 +1,7 @@
 # app/services/aclaraciones.py
 import os
 import re
+import unicodedata
 
 from sqlalchemy.orm import Session
 from datetime import datetime, timedelta, timezone
@@ -273,3 +274,37 @@ def parece_reporte_o_consulta(texto: str, conceptos: list[str] | tuple[str, ...]
 def filtro_de_charla_activo() -> bool:
     """FILTRAR_CHARLA=false apaga el filtro (todo mensaje va al modelo, como antes)."""
     return os.getenv("FILTRAR_CHARLA", "true").strip().lower() not in {"false", "0", "no", "off"}
+
+
+# --- Productos (bebidas, suplementos): ni se registran ni se preguntan ---
+# Muchas transferencias y mensajes del grupo son de agua, gatorade, proteínas, creatina… El bot no registra esas
+# ventas: las líneas que solo hablan de productos se quitan ANTES del modelo (cero tokens) y el bot calla.
+# Se quedan las líneas que además hablan de un plan, la rutina (es un servicio) o una deuda/abono.
+_PRODUCTOS = re.compile(
+    r"\b(agua|aguas|gatorade\w*|gatorlite\w*|powerade\w*|speed|squash|bebida\w*|energizante\w*|hidratante\w*|"
+    r"proteina\w*|creatina\w*|suplemento\w*|whey|bcaa\w*|aminoacido\w*|pre-?\s?entreno|producto\w*)\b")
+_SE_QUEDA = re.compile(
+    r"\b(mensualidad\w*|quincena\w*|semana\w*|semanal\w*|rutina\w*|inscripci\w+|membres\w+|promoci\w+|"
+    r"deuda\w*|deb[ei]\w*|fi[aeoó]\w*|abon\w*)\b")
+
+
+def _sin_tildes(texto: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFD", (texto or "").casefold()) if unicodedata.category(c) != "Mn")
+
+
+def omitir_productos_activo() -> bool:
+    """OMITIR_PRODUCTOS=false apaga el filtro (los productos vuelven a ir al modelo, como antes)."""
+    return os.getenv("OMITIR_PRODUCTOS", "true").strip().lower() not in {"false", "0", "no", "off"}
+
+
+def quitar_productos(texto: str) -> str:
+    """
+    El texto sin las líneas que solo hablan de productos (agua, gatorade, proteínas…). Igual al original si no hay
+    ninguna; «» si no queda nada que registrar. Una línea que además habla de un plan, la rutina o una deuda se queda.
+    """
+    lineas = (texto or "").splitlines() or [texto or ""]
+    quedan = [l for l in lineas
+              if not (_PRODUCTOS.search(_sin_tildes(l)) and not _SE_QUEDA.search(_sin_tildes(l)))]
+    if len(quedan) == len(lineas):
+        return texto
+    return "\n".join(quedan).strip()

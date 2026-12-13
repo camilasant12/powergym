@@ -13,6 +13,7 @@ Qué se avisa y qué se omite:
 """
 import os
 import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -109,3 +110,78 @@ def aviso_si_corresponde(texto: str, ahora: datetime | None = None) -> tuple[str
     if t.momento - ahora > timedelta(hours=1):
         return None, "fecha en el futuro"
     return aviso_de_transferencia(t), None
+
+
+# --- Avisos recientes: la respuesta «cliente nuevo, mensualidad» sin nombre toma el de la transferencia ---
+# Se guardan en memoria (el bot corre en una sola máquina); si se reinicia, se pierden y todo sigue como antes.
+_RECIENTES: list[dict] = []
+_AVISO_CITADO = re.compile(r"Llegó una transferencia de (?P<nombre>.+?) por \$(?P<monto>[\d.]+)")
+
+
+def ventana_minutos() -> int:
+    try:
+        return int(os.getenv("TRANSFERENCIA_VENTANA_MIN", "10"))
+    except ValueError:
+        return 10
+
+
+def _sin_tildes(texto: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFD", (texto or "").casefold()) if unicodedata.category(c) != "Mn")
+
+
+def _podar(ahora: datetime) -> None:
+    limite = timedelta(minutes=ventana_minutos())
+    _RECIENTES[:] = [r for r in _RECIENTES if ahora - r["avisada"] <= limite]
+
+
+def recordar(t: Transferencia, ahora: datetime | None = None) -> None:
+    """Guarda una transferencia recién avisada en el grupo (las últimas 5, durante la ventana)."""
+    ahora = ahora or fechas.ahora()
+    _podar(ahora)
+    _RECIENTES.append({"nombre": nombre_legible(t.nombre), "monto": t.monto, "avisada": ahora})
+    del _RECIENTES[:-5]
+
+
+def contexto_de_transferencias(ahora: datetime | None = None, cita: str | None = None) -> str | None:
+    """
+    Nota para el modelo (va en SU mensaje, no en el prompt) cuando el mensaje puede ser la respuesta a un aviso de
+    transferencia: o cita el aviso en WhatsApp, o llega dentro de la ventana (10 min) tras avisar. None si no aplica.
+    """
+    ahora = ahora or fechas.ahora()
+    items: list[tuple[str, int, str]] = []
+    m = _AVISO_CITADO.search(cita or "")
+    if m:
+        items.append((m.group("nombre"), int(m.group("monto").replace(".", "")), ""))
+    else:
+        _podar(ahora)
+        for r in _RECIENTES:
+            minutos = max(0, int((ahora - r["avisada"]).total_seconds() // 60))
+            items.append((r["nombre"], r["monto"], f" (avisada hace {minutos} min)"))
+    if not items:
+        return None
+    if len(items) == 1:
+        nombre, monto, cuando = items[0]
+        base = f"Transferencia que el bot avisó en el grupo{cuando}: {nombre} por {pesos(monto)}."
+        resto = ""
+    else:
+        base = "Transferencias que el bot avisó en el grupo:\n" + "\n".join(
+            f"{i}) {n} por {pesos(mt)}{c}" for i, (n, mt, c) in enumerate(items, 1))
+        resto = " Si hay varias y no queda claro cuál es, pregunta cuál."
+    return (base + " Si el mensaje responde a ese aviso y NO nombra a quien pagó (por ejemplo «cliente nuevo, "
+            "mensualidad»), quien pagó es esa persona: usa su nombre completo tal cual. Si el mensaje trae un nombre, "
+            "usa el del mensaje. Si no tiene relación con la transferencia, ignora esta nota." + resto)
+
+
+def consumir_las_nombradas(texto: str, ahora: datetime | None = None) -> None:
+    """Olvida las transferencias cuyo nombre aparece en `texto` (la propuesta del bot): ya fueron atendidas."""
+    ahora = ahora or fechas.ahora()
+    _podar(ahora)
+    normal = _sin_tildes(texto)
+    quedan = []
+    for r in _RECIENTES:
+        palabras = [w for w in _sin_tildes(r["nombre"]).split() if len(w) > 2]
+        hallados = sum(1 for w in palabras if re.search(rf"\b{re.escape(w)}\b", normal))
+        if palabras and hallados >= min(2, len(palabras)):
+            continue
+        quedan.append(r)
+    _RECIENTES[:] = quedan

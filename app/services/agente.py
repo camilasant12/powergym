@@ -407,7 +407,8 @@ def _lineas_sin_atender(texto: str, buscados: list[tuple[str, list[int]]], escri
     return olvidadas
 
 
-def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, debug: bool = False) -> dict:
+def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, debug: bool = False,
+                                contexto_extra: str | None = None) -> dict:
     """
     Envía el mensaje al agente. Devuelve un diccionario con:
     - tipo: "accion_pendiente_confirmacion" | "lote_pendiente_confirmacion"
@@ -422,6 +423,8 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
     # para interpretar; el código lo agrega a cada operación (ver abajo).
     from app.services import fechas
     contexto = f"Hoy es {fechas.hoy().isoformat()}.\nMensaje: \"{texto}\""
+    if contexto_extra:   # solo para el modelo (p. ej. la transferencia recién avisada); los controles del programa usan `texto`
+        contexto += f"\n{contexto_extra}"
     uso = {campo: 0 for campo in CAMPOS_USO}
     uso["llamadas"] = 0
 

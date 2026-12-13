@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 from pydantic import BaseModel
 
-from app.services.transferencias import aviso_si_corresponde
+from app.services.transferencias import aviso_si_corresponde, leer_notificacion, recordar
 
 router = APIRouter(prefix="/transferencias", tags=["Transferencias"])
 
@@ -17,4 +17,6 @@ def leer(correo: CorreoEntrante):
     para el grupo; si no, es null y "motivo" dice por qué se omite. No registra nada ni toca la base de datos.
     """
     aviso, motivo = aviso_si_corresponde(correo.texto)
+    if aviso:
+        recordar(leer_notificacion(correo.texto)[0])   # para tomar su nombre si responden «cliente nuevo, mensualidad»
     return {"respuesta": aviso, "motivo": motivo}
