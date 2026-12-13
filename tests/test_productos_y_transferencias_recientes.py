@@ -57,9 +57,17 @@ def test_lo_que_trae_un_plan_la_rutina_o_una_deuda_o_no_es_producto_se_queda(tex
     ("Gatorade y rutina", "rutina"),
     ("Mensualidad más agua, 53 mil", "Mensualidad, 53 mil"),
     ("Pedro abonó 20.000 y 2 aguas", "Pedro abonó 20.000"),
+    ("Natalia Afanador pago mes y un gatorade", "Natalia Afanador pago mes"),
+    ("Natalia Afanador pago mensual y 2 aguas", "Natalia Afanador pago mensual"),
 ])
+
 def test_en_una_linea_mixta_solo_se_quita_el_pedazo_del_producto(texto, esperado):
     assert quitar_productos(texto) == esperado
+
+
+def test_un_plan_del_catalogo_cuenta_como_plan():
+    assert quitar_productos("Ana pagó el pase diario y un gatorade") == ""
+    assert quitar_productos("Ana pagó el pase diario y un gatorade", planes_extra=["Pase diario"]) == "Ana pagó el pase diario"
 
 
 def test_los_nombres_de_producto_del_catalogo_tambien_cuentan():

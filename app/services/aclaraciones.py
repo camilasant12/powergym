@@ -286,7 +286,7 @@ def filtro_de_charla_activo() -> bool:
 _PRODUCTOS_FIJOS = (r"agua|aguas|gatorade\w*|gatorlite\w*|powerade\w*|speed|squash|bebida\w*|energizante\w*|"
                     r"hidratante\w*|proteina\w*|creatina\w*|suplemento\w*|whey|bcaa\w*|aminoacido\w*|"
                     r"pre-?\s?entreno|producto\w*")
-_PLAN = re.compile(r"\b(mensualidad\w*|quincena\w*|semana\w*|semanal\w*|rutina\w*|inscripci\w+|membres\w+|promoci\w+)\b")
+_PLAN = re.compile(r"\b(mes|mensual\w*|mensualidad\w*|quincena\w*|semana\w*|semanal\w*|rutina\w*|inscripci\w+|membres\w+|promoci\w+)\b")
 _DEUDA = re.compile(r"\b(deuda\w*|deb[ei]\w*|fi[aeo]\w*|abon\w*)\b")
 _MONTO = re.compile(r"\d|\bmil\b|\blucas?\b")
 _RELLENO = {"que", "de", "del", "la", "las", "el", "los", "lo", "un", "una", "uno", "y", "e", "mas", "con", "por", "en",
@@ -322,14 +322,14 @@ def _limpiar_bordes(t: str) -> str:
     return t.strip(" \t,+&:;-")
 
 
-def _quitar_de_la_linea(linea: str, producto: re.Pattern, frase: re.Pattern) -> str | None:
+def _quitar_de_la_linea(linea: str, producto: re.Pattern, frase: re.Pattern, plan: re.Pattern = _PLAN) -> str | None:
     """La línea sin el pedazo del producto, o None si no queda nada que registrar."""
     limpia = linea
     for m in reversed(list(frase.finditer(_plano(linea)))):
         limpia = limpia[:m.start()] + " " + limpia[m.end():]
     limpia = _limpiar_bordes(limpia)
     plano = _plano(limpia)
-    if _PLAN.search(plano):
+    if plan.search(plano):
         return limpia
     if _DEUDA.search(plano) and _MONTO.search(plano):
         quedan = [t for t in re.findall(r"[a-z]+", plano) if t not in _RELLENO and not _DEUDA.fullmatch(t)]
@@ -338,13 +338,16 @@ def _quitar_de_la_linea(linea: str, producto: re.Pattern, frase: re.Pattern) -> 
     return None
 
 
-def quitar_productos(texto: str, nombres_extra=()) -> str:
+def quitar_productos(texto: str, nombres_extra=(), planes_extra=()) -> str:
     """
     El texto sin lo que habla de productos (agua, gatorade, proteínas…, más los nombres de producto del catálogo en
     `nombres_extra`). Igual al original si no hay ninguno; «» si no queda nada que registrar.
     """
     producto = _regex_producto(nombres_extra)
     frase = re.compile(_CONECTOR + _CANTIDAD + producto.pattern)
+    # además de las palabras de siempre (mes, mensualidad, rutina…), los nombres de membresía del catálogo cuentan como plan
+    extra = [re.escape(_sin_tildes(n).lower()) for n in planes_extra if n and len(n) >= 3]
+    plan = re.compile(_PLAN.pattern[:-3] + "|" + "|".join(extra) + r")\b") if extra else _PLAN
     lineas = (texto or "").splitlines() or [texto or ""]
     salida, cambio = [], False
     for linea in lineas:
@@ -352,7 +355,7 @@ def quitar_productos(texto: str, nombres_extra=()) -> str:
             salida.append(linea)
             continue
         cambio = True
-        resto = _quitar_de_la_linea(linea, producto, frase)
+        resto = _quitar_de_la_linea(linea, producto, frase, plan)
         if resto:
             salida.append(resto)
     return "\n".join(salida).strip() if cambio else texto

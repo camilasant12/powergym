@@ -320,10 +320,12 @@ async def recibir_mensaje(
             quito_productos = False
             if omitir_productos_activo():
                 try:
-                    nombres_producto = [x["nombre"] for x in gym.catalogo(db)["productos"] if x.get("tipo") == "PRODUCTO"]
+                    cat_p = gym.catalogo(db)
+                    nombres_producto = [x["nombre"] for x in cat_p["productos"] if x.get("tipo") == "PRODUCTO"]
+                    nombres_plan = [x["nombre"] for x in cat_p.get("membresias", [])]
                 except Exception:          # sin catálogo se usa solo la lista fija
-                    nombres_producto = []
-                sin_productos = quitar_productos(contenido, nombres_producto)
+                    nombres_producto, nombres_plan = [], []
+                sin_productos = quitar_productos(contenido, nombres_producto, nombres_plan)
                 if sin_productos != contenido:
                     quito_productos = True
                     print(f"PRODUCTOS OMITIDOS: {contenido[:80]!r}")
