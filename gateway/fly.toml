@@ -8,6 +8,15 @@ primary_region = "sjc"   # San José (California): costa oeste, cerca del Supaba
   API_URL = "http://powergym-bot.internal:8000/webhook"
   # GROUP_JID va como secret (se obtiene en el modo descubrimiento)
 
+# Puerto público SOLO para recibir las notificaciones de transferencias (POST /transferencia, protegido con el secret
+# TRANSFERENCIAS_TOKEN). Sin ese secret el gateway no abre ningún puerto y esto no hace nada.
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = false
+  min_machines_running = 1
+
 [mounts]
   source = "wa_auth"
   destination = "/data"

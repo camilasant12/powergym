@@ -28,6 +28,7 @@ import {
 } from './mensajes.js'
 import { fechaDelReporte, horaDeHoy } from './reporte.js'
 import { crearAgrupador } from './agrupar.js'
+import { crearReceptor, iniciarServidor } from './transferencias.js'
 
 const API_URL = process.env.API_URL ?? 'http://localhost:8000/webhook'
 const GROUP_JID = process.env.GROUP_JID ?? ''
@@ -44,6 +45,9 @@ const MAX_EDAD_SEG = Number(process.env.MAX_EDAD_MINUTOS ?? 15) * 60
 //   - recordatorio de la noche:  pide el reporte de la jornada 5-9 pm
 //   - vencimientos: aviso aparte con las membresías que vencen HOY; si no vence ninguna, dice que nadie vence hoy
 //   - reporte del día: la API lo redacta; si no se registró nada, NO se manda (quedan los recordatorios)
+// Transferencias: con TRANSFERENCIAS_TOKEN definido, el gateway recibe en POST /transferencia (puerto PORT, 8080) los
+// correos de Bancolombia que le manda el script de Google (apps-script/transferencias.gs). El bot los lee y el gateway
+// escribe en el grupo «Llegó una transferencia de … ¿A qué corresponde?». Sin el token no se abre ningún puerto.
 // Cada hora es un horario por día: "lun-vie=11:00,sab=12:00,dom=off" (o solo "11:00" para todos los días).
 // Los días que no aparecen no tienen envío: el domingo el gimnasio no abre.
 const REPORTE_URL = process.env.REPORTE_URL ?? API_URL.replace(/\/webhook\/?$/, '') + '/reportes/mensaje-del-dia'
@@ -72,6 +76,9 @@ let cola = Promise.resolve()      // un mensaje a la vez, en orden
 let sockActual = null
 let conectado = false
 let enviandoAutomatico = false
+const ARCHIVO_TRANSFERENCIAS = path.join(AUTH_DIR, 'transferencias_procesadas.json')
+let transferenciasProcesadas = []   // ids de correo ya avisados (los últimos 500); sobrevive reinicios
+try { transferenciasProcesadas = JSON.parse(fs.readFileSync(ARCHIVO_TRANSFERENCIAS, 'utf8')) } catch {}
 let ultimosEnvios = {}            // id -> fecha (YYYY-MM-DD) del último envío; sobrevive reinicios
 try { ultimosEnvios = JSON.parse(fs.readFileSync(ARCHIVO_ENVIOS, 'utf8')) } catch {}
 
@@ -302,5 +309,36 @@ async function iniciar() {
   })
 }
 
+function iniciarReceptorDeTransferencias() {
+  const token = process.env.TRANSFERENCIAS_TOKEN ?? ''
+  if (!token) return
+  const leerUrl = process.env.TRANSFERENCIAS_URL ?? API_URL.replace(/\/webhook\/?$/, '') + '/transferencias/leer'
+  const manejar = crearReceptor({
+    token,
+    leer: async (texto) => {
+      const res = await fetch(leerUrl, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ texto }), signal: AbortSignal.timeout(30_000),
+      })
+      if (!res.ok) throw new Error(`La API respondió ${res.status}`)
+      return res.json()
+    },
+    enviar: async (texto) => {
+      if (DRY_RUN) { console.log(`[DRY_RUN] mandaría al grupo (transferencia):\n${texto}\n`); return }
+      await sockActual.sendMessage(GROUP_JID, { text: texto })
+    },
+    estaConectado: () => conectado && Boolean(GROUP_JID) && Boolean(sockActual),
+    yaProcesado: (id) => transferenciasProcesadas.includes(id),
+    marcarProcesado: (id) => {
+      transferenciasProcesadas = [...transferenciasProcesadas.filter((x) => x !== id), id].slice(-500)
+      if (DRY_RUN) return
+      try { fs.writeFileSync(ARCHIVO_TRANSFERENCIAS, JSON.stringify(transferenciasProcesadas)) }
+      catch (e) { console.warn('No pude guardar las transferencias procesadas:', e.message) }
+    },
+  })
+  iniciarServidor({ manejar, puerto: Number(process.env.PORT ?? 8080) })
+}
+
 setInterval(enviarAutomaticosSiToca, 60_000)
+iniciarReceptorDeTransferencias()
 iniciar()
