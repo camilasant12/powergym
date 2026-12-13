@@ -15,7 +15,10 @@ from app.services.confirmaciones import (
     procesar_respuesta_confirmacion, procesar_confirmacion_admin, rechazar_con_correccion,
 )
 from app.services.agente import manejar_resultado_agente, procesar_mensaje_con_agente, resolver_duda
-from app.services.transferencias import consumir_las_nombradas, contexto_de_transferencias
+from app.services.transferencias import (
+    aplicar_transferencia, candidatas, consumir_las_nombradas, contexto_de_transferencias, nota_de_transferencia,
+    pegar_nota,
+)
 from app.services.aclaraciones import (
     aclaraciones_para_respuesta_implicita, detectar_respuesta_duda, dudas_de_la_cita, filtro_de_charla_activo,
     omitir_productos_activo, quitar_productos,
@@ -39,6 +42,16 @@ VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN")
 
 
 _SI_SOLO = re.compile(r"^[\s¡!.,]*(?P<palabra>[a-záéíóú]+)[\s¡!.,]*$", re.IGNORECASE)
+
+
+def _nombre_de_operacion(db, args: dict) -> str | None:
+    """Nombre del cliente de una operación propuesta (el escrito, o el del cliente ya encontrado)."""
+    if args.get("cliente_nombre"):
+        return args["cliente_nombre"]
+    try:
+        return gym.nombre_cliente(db, args["cliente_id"]) if args.get("cliente_id") else None
+    except Exception:
+        return None
 
 
 def _separar_confirmacion(texto: str) -> tuple[str, str] | None:
@@ -304,9 +317,15 @@ async def recibir_mensaje(
 
             # 3c0. Productos (agua, gatorade, proteínas…): no se registran ni se preguntan. Se quitan las líneas que
             #      solo hablan de eso; si no queda nada, el bot calla. Cero tokens: se decide antes del modelo.
+            quito_productos = False
             if omitir_productos_activo():
-                sin_productos = quitar_productos(contenido)
+                try:
+                    nombres_producto = [x["nombre"] for x in gym.catalogo(db)["productos"] if x.get("tipo") == "PRODUCTO"]
+                except Exception:          # sin catálogo se usa solo la lista fija
+                    nombres_producto = []
+                sin_productos = quitar_productos(contenido, nombres_producto)
                 if sin_productos != contenido:
+                    quito_productos = True
                     print(f"PRODUCTOS OMITIDOS: {contenido[:80]!r}")
                     if not sin_productos:
                         return _unir_previo(previo, {"status": "ignorado", "motivo": "producto", "respuesta": None, "reaccion": None})
@@ -314,7 +333,8 @@ async def recibir_mensaje(
 
             # 3c. Charla del equipo: sin cifras, verbos de pago, conceptos del catálogo ni preguntas no hay nada
             #     que registrar ni consultar. No se pasa al modelo y el bot calla (el mensaje ya quedó guardado).
-            if filtro_de_charla_activo():
+            # (si se recortó un producto, lo que queda ya trae un plan, la rutina o un monto: no es charla)
+            if filtro_de_charla_activo() and not quito_productos:
                 try:
                     cat = gym.catalogo(db)
                     conceptos = [x["nombre"] for x in (cat["productos"] + cat["membresias"])]
@@ -333,14 +353,27 @@ async def recibir_mensaje(
             # 4. Mensaje nuevo normal -- pasa al agente
             # Si acaba de avisarse una transferencia (o cita el aviso), el modelo sabe quién pagó cuando la respuesta
             # no trae nombre («cliente nuevo, mensualidad por qr»). Solo se agrega la nota dentro de esa ventana.
+            cands = candidatas(cita=citado)
             nota = contexto_de_transferencias(cita=citado)
             extra = {"contexto_extra": nota} if nota else {}
             resultado_agente = procesar_mensaje_con_agente(db, contenido, reportado_por=reportado_por, **extra)
+            # Si la operación es de quien acaba de transferir y no dijeron «efectivo», se registra por TRANSFERENCIA
+            coincidencia = None
+            if cands and resultado_agente.get("tipo") in ("accion_pendiente_confirmacion", "lote_pendiente_confirmacion"):
+                coincidencia = aplicar_transferencia(
+                    resultado_agente["contenido"], resultado_agente["tipo"], contenido, cands,
+                    lambda args: _nombre_de_operacion(db, args))
             resultado_final = manejar_resultado_agente(
                 db, resultado_agente, telefono=telefono, contenido=contenido, reportado_por=reportado_por
             )
-            if nota and resultado_final.get("status") == "esperando_confirmacion":
-                consumir_las_nombradas(resultado_final.get("mensaje_bot") or "")   # esa transferencia ya se atendió
+            if resultado_final.get("status") == "esperando_confirmacion":
+                aviso = nota_de_transferencia(coincidencia, quito_productos) if coincidencia else None
+                if aviso:   # misma frase de siempre, con la cláusula dentro; no es un mensaje nuevo
+                    resultado_final["mensaje_bot"] = pegar_nota(
+                        resultado_final.get("mensaje_bot") or "", aviso, coincidencia["indice"],
+                        resultado_agente["tipo"] == "lote_pendiente_confirmacion")
+                if nota:
+                    consumir_las_nombradas(resultado_final.get("mensaje_bot") or "")   # esa transferencia ya se atendió
             print(f"MENSAJE PROCESADO: {resultado_final}")
             return _unir_previo(previo, _con_respuesta(resultado_final))
 

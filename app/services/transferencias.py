@@ -142,34 +142,115 @@ def recordar(t: Transferencia, ahora: datetime | None = None) -> None:
     del _RECIENTES[:-5]
 
 
+def candidatas(ahora: datetime | None = None, cita: str | None = None) -> list[dict]:
+    """
+    Transferencias a las que puede responder un mensaje: la que cita (sin límite de tiempo) o las avisadas dentro de
+    la ventana. Cada una: {"nombre", "monto", "cuando"} (cuando = « (avisada hace N min)» o «»).
+    """
+    ahora = ahora or fechas.ahora()
+    m = _AVISO_CITADO.search(cita or "")
+    if m:
+        return [{"nombre": m.group("nombre"), "monto": int(m.group("monto").replace(".", "")), "cuando": ""}]
+    _podar(ahora)
+    return [{"nombre": r["nombre"], "monto": r["monto"],
+             "cuando": f" (avisada hace {max(0, int((ahora - r['avisada']).total_seconds() // 60))} min)"}
+            for r in _RECIENTES]
+
+
 def contexto_de_transferencias(ahora: datetime | None = None, cita: str | None = None) -> str | None:
     """
     Nota para el modelo (va en SU mensaje, no en el prompt) cuando el mensaje puede ser la respuesta a un aviso de
     transferencia: o cita el aviso en WhatsApp, o llega dentro de la ventana (10 min) tras avisar. None si no aplica.
     """
-    ahora = ahora or fechas.ahora()
-    items: list[tuple[str, int, str]] = []
-    m = _AVISO_CITADO.search(cita or "")
-    if m:
-        items.append((m.group("nombre"), int(m.group("monto").replace(".", "")), ""))
-    else:
-        _podar(ahora)
-        for r in _RECIENTES:
-            minutos = max(0, int((ahora - r["avisada"]).total_seconds() // 60))
-            items.append((r["nombre"], r["monto"], f" (avisada hace {minutos} min)"))
+    items = candidatas(ahora, cita)
     if not items:
         return None
     if len(items) == 1:
-        nombre, monto, cuando = items[0]
-        base = f"Transferencia que el bot avisó en el grupo{cuando}: {nombre} por {pesos(monto)}."
+        base = f"Transferencia que el bot avisó en el grupo{items[0]['cuando']}: {items[0]['nombre']} por {pesos(items[0]['monto'])}."
         resto = ""
     else:
         base = "Transferencias que el bot avisó en el grupo:\n" + "\n".join(
-            f"{i}) {n} por {pesos(mt)}{c}" for i, (n, mt, c) in enumerate(items, 1))
+            f"{i}) {c['nombre']} por {pesos(c['monto'])}{c['cuando']}" for i, c in enumerate(items, 1))
         resto = " Si hay varias y no queda claro cuál es, pregunta cuál."
     return (base + " Si el mensaje responde a ese aviso y NO nombra a quien pagó (por ejemplo «cliente nuevo, "
             "mensualidad»), quien pagó es esa persona: usa su nombre completo tal cual. Si el mensaje trae un nombre, "
             "usa el del mensaje. Si no tiene relación con la transferencia, ignora esta nota." + resto)
+
+
+# --- si la operación es de quien transfirió, el método es TRANSFERENCIA (no el efectivo por defecto) ---
+_DICE_EFECTIVO = re.compile(r"\b(efectivo|cash|billete\w*|plata en mano)\b")
+
+
+def _mismo_token(a: str, b: str) -> bool:
+    return a == b or (min(len(a), len(b)) >= 4 and (a.startswith(b) or b.startswith(a)))
+
+
+def mismo_nombre(a: str, b: str) -> bool:
+    """¿Son la misma persona? Basta que coincidan 2 palabras (o la única que tengan), sin tildes ni mayúsculas."""
+    ta = [w for w in _sin_tildes(a).split() if len(w) > 2]
+    tb = [w for w in _sin_tildes(b).split() if len(w) > 2]
+    if not ta or not tb:
+        return False
+    coinciden = sum(1 for w in ta if any(_mismo_token(w, x) for x in tb))
+    return coinciden >= min(2, len(ta), len(tb))
+
+
+def _total_de(argumentos: dict) -> int | None:
+    if argumentos.get("monto_total") is not None:
+        return int(argumentos["monto_total"])
+    lineas = argumentos.get("lineas") or []
+    return int(sum(l.get("monto") or 0 for l in lineas)) if lineas else None
+
+
+def aplicar_transferencia(contenido: dict, tipo: str, texto: str, cands: list[dict], nombre_de) -> dict | None:
+    """
+    Recorre las operaciones que el modelo propuso (`contenido` según `tipo`: una acción o un lote). Si una es de la
+    persona de una transferencia avisada y el mensaje no dice «efectivo», su método pasa a TRANSFERENCIA (se cambia
+    ahí mismo, antes de guardar la propuesta). `nombre_de(argumentos)` da el nombre del cliente de esa operación.
+    Devuelve {"monto_transferencia", "total"} de la primera coincidencia, o None.
+    """
+    acciones = [contenido] if tipo == "accion_pendiente_confirmacion" else (contenido.get("acciones") or [])
+    dijo_efectivo = bool(_DICE_EFECTIVO.search(_sin_tildes(texto)))
+    for i, accion in enumerate(acciones):
+        args = accion.get("argumentos") or {}
+        if not args.get("metodo_pago"):
+            continue
+        nombre = nombre_de(args)
+        c = next((c for c in cands if nombre and mismo_nombre(nombre, c["nombre"])), None)
+        if c is None:
+            continue
+        if args["metodo_pago"] == "EFECTIVO" and not dijo_efectivo:
+            args["metodo_pago"] = "TRANSFERENCIA"
+        return {"monto_transferencia": c["monto"], "total": _total_de(args), "indice": i}
+    return None
+
+
+def nota_de_transferencia(coincidencia: dict, quito_productos: bool) -> str | None:
+    """
+    Cláusula que se pega a la frase de siempre («Voy a registrar un pago de … por TRANSFERENCIA (…) y los $4.500 de
+    productos no se registran. ¿Confirmas? (sí/no)») cuando lo transferido no es lo que se registra.
+    """
+    t, total = coincidencia["monto_transferencia"], coincidencia["total"]
+    if total is None or t == total:
+        return None
+    if t > total:
+        resto = pesos(t - total)
+        return (f"y los {resto} de productos no se registran" if quito_productos
+                else f"y los {resto} restantes de la transferencia no se registran")
+    return f"(ojo: la transferencia fue de {pesos(t)}, menos que este pago)"
+
+
+def pegar_nota(mensaje: str, nota: str, indice: int, es_lote: bool) -> str:
+    """Mete la cláusula en la frase de la operación (una sola, o la línea «N) …» de un lote), sin agregar mensajes."""
+    if es_lote:
+        lineas = mensaje.split("\n")
+        for k, l in enumerate(lineas):
+            if l.startswith(f"{indice + 1}) "):
+                lineas[k] = f"{l} {nota}"
+                return "\n".join(lineas)
+        return f"{mensaje}\n{nota}"
+    cabeza, sep, cola = mensaje.rpartition(". ¿Confirmas?")
+    return f"{cabeza} {nota}{sep}{cola}" if sep else f"{mensaje} {nota}"
 
 
 def consumir_las_nombradas(texto: str, ahora: datetime | None = None) -> None:

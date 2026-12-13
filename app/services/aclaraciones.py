@@ -278,14 +278,27 @@ def filtro_de_charla_activo() -> bool:
 
 # --- Productos (bebidas, suplementos): ni se registran ni se preguntan ---
 # Muchas transferencias y mensajes del grupo son de agua, gatorade, proteínas, creatina… El bot no registra esas
-# ventas: las líneas que solo hablan de productos se quitan ANTES del modelo (cero tokens) y el bot calla.
-# Se quedan las líneas que además hablan de un plan, la rutina (es un servicio) o una deuda/abono.
-_PRODUCTOS = re.compile(
-    r"\b(agua|aguas|gatorade\w*|gatorlite\w*|powerade\w*|speed|squash|bebida\w*|energizante\w*|hidratante\w*|"
-    r"proteina\w*|creatina\w*|suplemento\w*|whey|bcaa\w*|aminoacido\w*|pre-?\s?entreno|producto\w*)\b")
-_SE_QUEDA = re.compile(
-    r"\b(mensualidad\w*|quincena\w*|semana\w*|semanal\w*|rutina\w*|inscripci\w+|membres\w+|promoci\w+|"
-    r"deuda\w*|deb[ei]\w*|fi[aeoó]\w*|abon\w*)\b")
+# ventas, y esto se resuelve ANTES del modelo (cero tokens):
+#   - un renglón que solo habla de productos se quita entero («2 aguas qr», «Creatina», «2 aguas que debía»);
+#   - un renglón que mezcla un plan o la rutina con un producto conserva lo demás y pierde solo el pedazo del
+#     producto («Rutina y un Gatorade» -> «Rutina»; «Mateo rutina 5000 + 2 aguas» -> «Mateo rutina 5000»);
+#   - una deuda o abono se conserva solo si queda un monto y un nombre («Pedro abonó 20.000 y 2 aguas»).
+_PRODUCTOS_FIJOS = (r"agua|aguas|gatorade\w*|gatorlite\w*|powerade\w*|speed|squash|bebida\w*|energizante\w*|"
+                    r"hidratante\w*|proteina\w*|creatina\w*|suplemento\w*|whey|bcaa\w*|aminoacido\w*|"
+                    r"pre-?\s?entreno|producto\w*")
+_PLAN = re.compile(r"\b(mensualidad\w*|quincena\w*|semana\w*|semanal\w*|rutina\w*|inscripci\w+|membres\w+|promoci\w+)\b")
+_DEUDA = re.compile(r"\b(deuda\w*|deb[ei]\w*|fi[aeo]\w*|abon\w*)\b")
+_MONTO = re.compile(r"\d|\bmil\b|\blucas?\b")
+_RELLENO = {"que", "de", "del", "la", "las", "el", "los", "lo", "un", "una", "uno", "y", "e", "mas", "con", "por", "en",
+            "qr", "nequi", "daviplata", "efectivo", "transferencia", "pago", "pagos", "pagaron", "pagado", "pagar",
+            "hoy", "ayer", "ya", "solo", "falta", "faltan", "cliente", "nuevo", "nueva"}
+_CANTIDAD = r"(?:(?:un|una|uno|dos|tres|cuatro|cinco|seis|\d+)\s+)?(?:botellas?\s+(?:de\s+)?)?"
+_CONECTOR = r"(?:\s+(?:y|e|mas|con)\s+|\s*[+,&]\s*)?"
+
+
+def _plano(texto: str) -> str:
+    """Minúsculas y sin tildes, con la MISMA longitud que el original (para borrar por posición)."""
+    return "".join((unicodedata.normalize("NFD", c)[0].lower()[:1] or c) for c in (texto or ""))
 
 
 def _sin_tildes(texto: str) -> str:
@@ -297,14 +310,49 @@ def omitir_productos_activo() -> bool:
     return os.getenv("OMITIR_PRODUCTOS", "true").strip().lower() not in {"false", "0", "no", "off"}
 
 
-def quitar_productos(texto: str) -> str:
+def _regex_producto(nombres_extra) -> re.Pattern:
+    extra = [re.escape(_plano(n).strip()) for n in (nombres_extra or []) if len((n or "").strip()) >= 3]
+    return re.compile(rf"\b(?:{_PRODUCTOS_FIJOS}{'|' + '|'.join(extra) if extra else ''})\b")
+
+
+def _limpiar_bordes(t: str) -> str:
+    t = re.sub(r"\s+([,.;:])", r"\1", re.sub(r"\s+", " ", t)).strip(" \t,+&:;-")
+    t = re.sub(r"^(?:y|e|mas|con)\s+", "", t, flags=re.IGNORECASE)
+    t = re.sub(r"\s+(?:y|e|mas|con)$", "", t, flags=re.IGNORECASE)
+    return t.strip(" \t,+&:;-")
+
+
+def _quitar_de_la_linea(linea: str, producto: re.Pattern, frase: re.Pattern) -> str | None:
+    """La línea sin el pedazo del producto, o None si no queda nada que registrar."""
+    limpia = linea
+    for m in reversed(list(frase.finditer(_plano(linea)))):
+        limpia = limpia[:m.start()] + " " + limpia[m.end():]
+    limpia = _limpiar_bordes(limpia)
+    plano = _plano(limpia)
+    if _PLAN.search(plano):
+        return limpia
+    if _DEUDA.search(plano) and _MONTO.search(plano):
+        quedan = [t for t in re.findall(r"[a-z]+", plano) if t not in _RELLENO and not _DEUDA.fullmatch(t)]
+        if quedan:
+            return limpia
+    return None
+
+
+def quitar_productos(texto: str, nombres_extra=()) -> str:
     """
-    El texto sin las líneas que solo hablan de productos (agua, gatorade, proteínas…). Igual al original si no hay
-    ninguna; «» si no queda nada que registrar. Una línea que además habla de un plan, la rutina o una deuda se queda.
+    El texto sin lo que habla de productos (agua, gatorade, proteínas…, más los nombres de producto del catálogo en
+    `nombres_extra`). Igual al original si no hay ninguno; «» si no queda nada que registrar.
     """
+    producto = _regex_producto(nombres_extra)
+    frase = re.compile(_CONECTOR + _CANTIDAD + producto.pattern)
     lineas = (texto or "").splitlines() or [texto or ""]
-    quedan = [l for l in lineas
-              if not (_PRODUCTOS.search(_sin_tildes(l)) and not _SE_QUEDA.search(_sin_tildes(l)))]
-    if len(quedan) == len(lineas):
-        return texto
-    return "\n".join(quedan).strip()
+    salida, cambio = [], False
+    for linea in lineas:
+        if not producto.search(_plano(linea)):
+            salida.append(linea)
+            continue
+        cambio = True
+        resto = _quitar_de_la_linea(linea, producto, frase)
+        if resto:
+            salida.append(resto)
+    return "\n".join(salida).strip() if cambio else texto

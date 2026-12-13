@@ -409,6 +409,13 @@ def _lineas_sin_atender(texto: str, buscados: list[tuple[str, list[int]]], escri
 
 def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, debug: bool = False,
                                 contexto_extra: str | None = None) -> dict:
+    """El agente, y después los teléfonos se devuelven tal cual los escribieron (el modelo a veces pierde un dígito)."""
+    from app.services.telefonos import corregir_telefonos
+    return corregir_telefonos(_procesar_mensaje(db, texto, reportado_por, debug, contexto_extra), texto)
+
+
+def _procesar_mensaje(db: Session, texto: str, reportado_por: str, debug: bool = False,
+                      contexto_extra: str | None = None) -> dict:
     """
     Envía el mensaje al agente. Devuelve un diccionario con:
     - tipo: "accion_pendiente_confirmacion" | "lote_pendiente_confirmacion"
