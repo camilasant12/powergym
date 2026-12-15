@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  numeroDeJid, telefonoDelAutor, extraerTexto, citaDe, segundos, payloadMeta, textoDeRespuesta, textosExtra, reaccionDeRespuesta, esAudio, esImagen, payloadMedia, botEscuchaActivo,
+  numeroDeJid, telefonoDelAutor, parseLidTelefonos, extraerTexto, citaDe, segundos, payloadMeta, textoDeRespuesta, textosExtra, reaccionDeRespuesta, esAudio, esImagen, payloadMedia, botEscuchaActivo,
 } from './mensajes.js'
 
 test('numeroDeJid limpia dispositivo y dominio', () => {
@@ -115,4 +115,24 @@ test('botEscuchaActivo: escucha por defecto y se apaga con 0/false/no/off', () =
   assert.equal(botEscuchaActivo('1'), true)
   assert.equal(botEscuchaActivo('true'), true)
   for (const v of ['0', 'false', 'FALSE', 'no', 'off', ' Off ']) assert.equal(botEscuchaActivo(v), false, v)
+})
+
+test('parseLidTelefonos lee los pares id:teléfono y ignora los mal formados', () => {
+  assert.deepEqual(parseLidTelefonos('136154775077049:573001112233, 999:573004445566 ,mal,:57,12:'),
+    { '136154775077049': '573001112233', '999': '573004445566' })
+  assert.deepEqual(parseLidTelefonos(undefined), {})
+  assert.deepEqual(parseLidTelefonos(''), {})
+})
+
+test('telefonoDelAutor usa la tabla LID_TELEFONOS cuando WhatsApp solo manda el LID', () => {
+  const key = { participant: '136154775077049@lid', participantAlt: undefined, participantUsername: 'nataliaag_1' }
+  const tabla = { '136154775077049': '573001112233' }
+  assert.equal(telefonoDelAutor(key, tabla), '573001112233')
+  assert.equal(telefonoDelAutor(key, {}), null)          // sin tabla, sigue sin reenviarse
+  assert.equal(telefonoDelAutor({ participant: '555@lid' }, tabla), null)   // otro LID que no está en la tabla
+})
+
+test('telefonoDelAutor prefiere el teléfono real de WhatsApp a la tabla', () => {
+  const key = { participant: '136154775077049@lid', participantAlt: '573009998877@s.whatsapp.net' }
+  assert.equal(telefonoDelAutor(key, { '136154775077049': '573001112233' }), '573009998877')
 })

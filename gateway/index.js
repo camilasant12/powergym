@@ -24,7 +24,7 @@ import path from 'node:path'
 import pino from 'pino'
 import qrcode from 'qrcode-terminal'
 import {
-  telefonoDelAutor, extraerTexto, citaDe, segundos, payloadMeta, textoDeRespuesta, textosExtra, reaccionDeRespuesta, esAudio, esImagen, payloadMedia, botEscuchaActivo,
+  telefonoDelAutor, parseLidTelefonos, extraerTexto, citaDe, segundos, payloadMeta, textoDeRespuesta, textosExtra, reaccionDeRespuesta, esAudio, esImagen, payloadMedia, botEscuchaActivo,
 } from './mensajes.js'
 import { fechaDelReporte, horaDeHoy } from './reporte.js'
 import { crearAgrupador } from './agrupar.js'
@@ -36,6 +36,8 @@ const AUTH_DIR = process.env.AUTH_DIR ?? './auth'
 const DRY_RUN = process.env.DRY_RUN === '1'
 // BOT_ESCUCHA=0: solo envíos automáticos; los mensajes del grupo NO se leen ni se mandan al bot (ver botEscuchaActivo).
 const BOT_ESCUCHA = botEscuchaActivo(process.env.BOT_ESCUCHA)
+// Quien tiene nombre de usuario en WhatsApp llega sin teléfono (solo un ID "@lid"): LID_TELEFONOS=<id>:<teléfono>,...
+const LID_TELEFONOS = parseLidTelefonos(process.env.LID_TELEFONOS)
 // Mensajes seguidos de una misma persona (3 reportes en pocos segundos) se juntan y se mandan como uno:
 // una sola llamada a la IA. AGRUPAR_SEGUNDOS=0 lo apaga. «sí», «no», D<n> y las respuestas con cita no esperan.
 const AGRUPAR_MS = Number(process.env.AGRUPAR_SEGUNDOS ?? 5) * 1000
@@ -129,9 +131,9 @@ function prepararItem(msg) {
   const texto = extraerTexto(contenido)
   if (!texto) return null // imagen, audio, sticker...: Fase 5
 
-  const telefono = telefonoDelAutor(msg.key)
+  const telefono = telefonoDelAutor(msg.key, LID_TELEFONOS)
   if (!telefono) {
-    console.warn('No pude saber el teléfono del autor, no reenvío:', msg.key)
+    console.warn('No pude saber el teléfono del autor, no reenvío (si es del equipo, agrega su ID a LID_TELEFONOS=<id>:<teléfono>):', msg.key)
     return null
   }
   return { telefono, texto, cita: citaDe(contenido), id: msg.key.id, timestamp: segundos(msg.messageTimestamp), msg }
@@ -238,7 +240,7 @@ async function manejarMensajes(sock, { messages, type }) {
     const contenido = extractMessageContent(msg.message)
     const tipoMedia = esAudio(contenido) ? 'audio' : esImagen(contenido) ? 'image' : null
     if (tipoMedia) {
-      const telefono = telefonoDelAutor(msg.key)
+      const telefono = telefonoDelAutor(msg.key, LID_TELEFONOS)
       if (telefono) enCola(() => procesarMedia(sockActual ?? sock, { telefono, tipo: tipoMedia, id: msg.key.id, timestamp: segundos(msg.messageTimestamp), msg }))
       continue
     }
