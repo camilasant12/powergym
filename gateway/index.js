@@ -49,7 +49,7 @@ const MAX_EDAD_SEG = Number(process.env.MAX_EDAD_MINUTOS ?? 15) * 60
 //   - reporte del día: la API lo redacta; si no se registró nada, NO se manda (quedan los recordatorios)
 // Transferencias: con TRANSFERENCIAS_TOKEN definido, el gateway recibe en POST /transferencia (puerto PORT, 8080) los
 // correos de Bancolombia que le manda el script de Google (apps-script/transferencias.gs). El bot los lee y el gateway
-// escribe en el grupo «Llegó una transferencia de … ¿A qué corresponde?». Sin el token no se abre ningún puerto.
+// escribe en el grupo «Llegó una transferencia de … por … (fecha y hora)». Sin el token no se abre ningún puerto.
 // Cada hora es un horario por día: "lun-vie=11:00,sab=12:00,dom=off" (o solo "11:00" para todos los días).
 // Los días que no aparecen no tienen envío: el domingo el gimnasio no abre.
 const REPORTE_URL = process.env.REPORTE_URL ?? API_URL.replace(/\/webhook\/?$/, '') + '/reportes/mensaje-del-dia'

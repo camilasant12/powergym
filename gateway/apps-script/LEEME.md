@@ -2,7 +2,7 @@
 
 Cómo funciona: Outlook reenvía (o el banco manda directo) las alertas «recibiste un pago de…» al Gmail del gimnasio →
 un script de Google las revisa cada minuto y se las manda al gateway → el bot las lee con reglas (sin modelo) →
-el gateway escribe en el grupo: «💸 Llegó una transferencia de … por … ¿A qué corresponde?». **No registra nada.**
+el gateway escribe en el grupo: «💸 Llegó una transferencia de … por … (solo avisa)». **No registra nada.**
 
 ## 1. Configurar los secrets en Fly (una sola vez)
 

@@ -22,7 +22,7 @@ from app.services.transferencias import (
 from app.services.aclaraciones import (
     aclaraciones_para_respuesta_implicita, detectar_respuesta_duda, dudas_de_la_cita, filtro_de_charla_activo,
     omitir_productos_activo, quitar_productos,
-    parece_reporte_o_consulta, parece_respuesta, es_cierre_manual, cerrar_ultima_duda_de,
+    parece_reporte_o_consulta, parece_respuesta, es_cierre_manual, cerrar_ultima_duda_de, es_acuse,
 )
 from app.services import gym
 from app.services.anulaciones import (
@@ -326,6 +326,12 @@ async def recibir_mensaje(
                                   + ". Para cerrarlas: D<número> descartar")
                     print(f"DUDA CERRADA A MANO (SIN NÚMERO): D{cerrada.id}")
                     return _unir_previo(previo, _con_respuesta({"status": "duda_cerrada", "mensaje_bot": aviso}))
+
+            # 3b3. Un «Sí» / «ok» / «👍» suelto que llegó hasta aquí no confirma ni responde nada (las propuestas y las
+            #      dudas ya lo tomaron antes): es el acuse de un aviso, por ejemplo de una transferencia. Silencio.
+            if es_acuse(contenido):
+                print(f"ACUSE IGNORADO: {contenido[:30]!r}")
+                return _unir_previo(previo, {"status": "ignorado", "motivo": "acuse", "respuesta": None, "reaccion": None})
 
             # 3c0. Productos (agua, gatorade, proteínas…): no se registran ni se preguntan. Se quitan las líneas que
             #      solo hablan de eso; si no queda nada, el bot calla. Cero tokens: se decide antes del modelo.

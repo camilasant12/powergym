@@ -30,7 +30,7 @@ def test_se_lee_el_pago_recibido():
 def test_el_aviso_para_el_grupo_no_trae_cuenta_ni_llave():
     aviso, motivo = aviso_si_corresponde(CORREO, ahora=AHORA)
     assert motivo is None
-    assert aviso == "💸 Llegó una transferencia de Sebastian Cumbe Torres por $5.000 (04/12 a las 18:49). ¿A qué corresponde?"
+    assert aviso == "💸 Llegó una transferencia de Sebastian Cumbe Torres por $5.000 (04/12 a las 18:49)."
     assert "3560" not in aviso and "0000000000" not in aviso
 
 
@@ -97,7 +97,7 @@ def test_formato_de_transferencia_recibida():
     assert (t.nombre, t.monto, t.cuenta) == ("OMAR AFANADOR", 20000, "3560")
     assert t.momento == datetime(2026, 12, 6, 16, 1, tzinfo=fechas.ZONA_HORARIA)
     aviso, _ = aviso_si_corresponde(CORREO_TRANSFERENCIA, ahora=AHORA_6)
-    assert aviso == "💸 Llegó una transferencia de Omar Afanador por $20.000 (06/12 a las 16:01). ¿A qué corresponde?"
+    assert aviso == "💸 Llegó una transferencia de Omar Afanador por $20.000 (06/12 a las 16:01)."
 
 
 def test_formato_de_transferencia_con_otra_cuenta_se_omite():
@@ -121,7 +121,7 @@ def test_formato_transferencia_de_nombre_por_monto():
     assert motivo is None
     assert (t.nombre, t.monto, t.cuenta) == ("JOEL ANGEL VERA HERRERA", 28000, "3560")
     aviso, _ = aviso_si_corresponde(CORREO_TRANSFERENCIA_DE, ahora=AHORA_12)
-    assert aviso == "💸 Llegó una transferencia de Joel Angel Vera Herrera por $28.000 (12/12 a las 18:57). ¿A qué corresponde?"
+    assert aviso == "💸 Llegó una transferencia de Joel Angel Vera Herrera por $28.000 (12/12 a las 18:57)."
     assert "marias255602" not in aviso and "3560" not in aviso
 
 

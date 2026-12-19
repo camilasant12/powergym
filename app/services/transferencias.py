@@ -1,7 +1,7 @@
 """
 Notificaciones de Bancolombia («Bancolombia: POWER GYM, recibiste un pago de NOMBRE por $5,000.00 en tu cuenta *3560 …
 el 04/12/2026 a las 18:49» o «Recibiste una transferencia por $20,000.00 de NOMBRE en tu cuenta **3560, el 06/12/26 …») que llegan por correo: se leen con reglas (sin modelo, sin gasto de tokens) y se convierten
-en el aviso que el bot escribe en el grupo. NUNCA registra nada: solo avisa y pregunta a qué corresponde.
+en el aviso que el bot escribe en el grupo. NUNCA registra nada: solo avisa (no pregunta nada). Registrar el pago es cosa del mensaje de quien atiende el gimnasio.
 
 Qué se avisa y qué se omite:
   - SOLO «recibiste un pago de …» / «Recibiste una transferencia por … de …» en la cuenta del gimnasio (CUENTA_GIMNASIO = sus 4 últimos dígitos; va como
@@ -96,7 +96,7 @@ def nombre_legible(nombre: str) -> str:
 
 def aviso_de_transferencia(t: Transferencia) -> str:
     return (f"💸 Llegó una transferencia de {nombre_legible(t.nombre)} por {pesos(t.monto)} "
-            f"({t.momento.strftime('%d/%m')} a las {t.momento.strftime('%H:%M')}). ¿A qué corresponde?")
+            f"({t.momento.strftime('%d/%m')} a las {t.momento.strftime('%H:%M')}).")
 
 
 def aviso_si_corresponde(texto: str, ahora: datetime | None = None) -> tuple[str | None, str | None]:

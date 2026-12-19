@@ -284,6 +284,23 @@ def parece_reporte_o_consulta(texto: str, conceptos: list[str] | tuple[str, ...]
     return any(c and _normalizar(c) in normal for c in conceptos)
 
 
+# «Sí», «ok», «listo», «👍»: acuses sueltos. Sin una pregunta o propuesta pendiente (eso se resuelve antes) no dicen
+# nada que registrar, y no deben convertirse en una duda (p. ej. al contestar «sí» a un simple aviso de transferencia).
+_ACUSES = {"si", "sii", "siii", "sip", "ok", "okay", "oki", "dale", "listo", "lista", "vale", "bien", "bueno", "claro",
+           "perfecto", "entendido", "gracias", "ya", "ajá", "aja", "excelente", "genial", "recibido", "visto", "cierto"}
+
+
+def es_acuse(texto: str) -> bool:
+    """El mensaje entero es un acuse («Sí», «ok listo», «👍») y nada más."""
+    if "?" in (texto or "") or "¿" in (texto or ""):
+        return False                      # una pregunta no es un acuse
+    t = _sin_tildes(texto or "")
+    letras = re.findall(r"[a-z]+", t)
+    if not letras:
+        return bool(re.search(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]", texto or "")) and not re.search(r"\d", texto or "")
+    return len(letras) <= 3 and all(p in _ACUSES for p in letras) and not re.search(r"\d", t)
+
+
 def filtro_de_charla_activo() -> bool:
     """FILTRAR_CHARLA=false apaga el filtro (todo mensaje va al modelo, como antes)."""
     return os.getenv("FILTRAR_CHARLA", "true").strip().lower() not in {"false", "0", "no", "off"}
