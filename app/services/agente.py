@@ -9,6 +9,7 @@ from app.services.consultas import texto_de_lecturas
 from app.services.agente_tools import (
     TOOLS, TOOLS_ESCRITURA, TOOLS_CONSULTA, ejecutar_tool, validar_pago_deuda, formatear_confirmacion, formatear_confirmacion_lote,
     completar_montos, validar_cliente_referencia, validar_montos_contra_catalogo, pregunta_monto_no_cuadra, como_abono, restaurar_monto, repartir_pagos_de_varias_personas, resolver_cliente_exacto, sin_telefonos,
+    limpiar_cliente_id, validar_cliente_presente,
 )
 from app.services.aclaraciones import (
     es_cierre_manual, formatear_preguntas, guardar_dudas, preguntar_dudas, resolver_aclaracion, unir_preguntas,
@@ -502,6 +503,13 @@ def _procesar_mensaje(db: Session, texto: str, reportado_por: str, debug: bool =
         # separamos lo que respondió el modelo: llamadas a tools y texto suelto
         tool_calls = [block for block in response.content if block.type == "tool_use"]
         texto_respuesta = [block.text for block in response.content if block.type == "text"]
+        # cliente_id solo puede ser un número: «UNKNOWN» y similares se descartan aquí, antes de cualquier uso
+        for tc in tool_calls:
+            if isinstance(tc.input, dict) and "cliente_id" in tc.input:
+                limpio = limpiar_cliente_id(tc.input)
+                if limpio["cliente_id"] != tc.input["cliente_id"]:
+                    print(f"CLIENTE_ID INVÁLIDO DESCARTADO en {tc.name}: {tc.input['cliente_id']!r}")
+                    tc.input["cliente_id"] = limpio["cliente_id"]
 
         if debug:
             print(f"\n--- Turno {turno + 1} --- uso: {response.usage}")
@@ -551,7 +559,8 @@ def _procesar_mensaje(db: Session, texto: str, reportado_por: str, debug: bool =
                 else:
                     entrada = completar_montos(db, tc.name, restaurar_monto(tc.name, tc.input, texto))      # cantidad × precio lo calcula el backend
                 entrada = resolver_cliente_exacto(db, entrada)       # nombre idéntico a un único cliente -> su id
-                pregunta_cliente = validar_cliente_referencia(entrada) or validar_pago_deuda(db, tc.name, entrada)
+                pregunta_cliente = (validar_cliente_referencia(entrada) or validar_cliente_presente(tc.name, entrada)
+                                    or validar_pago_deuda(db, tc.name, entrada))
                 pregunta_cliente = pregunta_cliente or (None if _nombre_ya_confirmado(texto)
                                                          else pregunta_nombre_parcial(db, buscados, entrada, texto))
                 if pregunta_cliente:
@@ -626,11 +635,15 @@ def _procesar_mensaje(db: Session, texto: str, reportado_por: str, debug: bool =
         mensajes.append({"role": "assistant", "content": response.content})
         resultados_de_este_turno = []
         for tc in tool_calls:
-            resultado_tool = ejecutar_tool(db, tc.name, tc.input, mensaje_original=texto)
+            if tc.name in ("get_membresia_estado", "get_customer_balance", "get_pagos_cliente") and tc.input.get("cliente_id") is None:
+                # id inválido (descartado arriba): no se consulta; el modelo debe buscar al cliente por su nombre
+                resultado_tool = {"error": "cliente_id inválido: usa buscar_cliente con el nombre y vuelve a intentarlo"}
+            else:
+                resultado_tool = ejecutar_tool(db, tc.name, tc.input, mensaje_original=texto)
             if tc.name == "buscar_cliente":
                 buscados.append((tc.input["nombre"], [c["id"] for c in resultado_tool["clientes"]]))
                 nombres.update({c["id"]: c["nombre"] for c in resultado_tool["clientes"]})
-            elif tc.name in TOOLS_CONSULTA:
+            elif tc.name in TOOLS_CONSULTA and "error" not in resultado_tool:
                 lecturas.append({"tool": tc.name, "args": dict(tc.input), "resultado": resultado_tool})
             if debug:
                 print(f"RESULTADO {tc.name}: {resultado_tool}")

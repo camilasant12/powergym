@@ -472,6 +472,34 @@ def resolver_cliente_exacto(db: Session, entrada: dict) -> dict:
     return resuelta
 
 
+def limpiar_cliente_id(entrada: dict) -> dict:
+    """
+    `cliente_id` solo puede ser un número entero (o vacío). Si el modelo manda otra cosa («UNKNOWN», «», «null»…),
+    el valor se descarta y la operación queda como «cliente no identificado»: así nunca llega a la base (que lo
+    rechazaría con un error de Supabase) ni a la frase «¿Confirmas?». Un número escrito como texto («12») se acepta.
+    """
+    if "cliente_id" not in entrada:
+        return entrada
+    v = entrada["cliente_id"]
+    if v is None or (isinstance(v, int) and not isinstance(v, bool)):
+        return entrada
+    if isinstance(v, float) and v.is_integer():
+        return {**entrada, "cliente_id": int(v)}
+    if isinstance(v, str) and v.strip().isdigit():
+        return {**entrada, "cliente_id": int(v.strip())}
+    return {**entrada, "cliente_id": None}
+
+
+def validar_cliente_presente(nombre_tool: str, argumentos: dict) -> str | None:
+    """Si la operación necesita un cliente y no trae ni id ni nombre, la pregunta de quién es; si no, None."""
+    if argumentos.get("cliente_id") or (argumentos.get("cliente_nombre") or "").strip():
+        return None
+    necesita = nombre_tool in ("registrar_pago_parcial", "registrar_deuda", "pagar_deuda") or (
+        nombre_tool == "registrar_pago"
+        and any(l.get("tipo") == "MEMBERSHIP_PAYMENT" for l in argumentos.get("lineas") or []))
+    return "¿De quién es este pago? No logré identificar al cliente." if necesita else None
+
+
 def validar_cliente_referencia(argumentos: dict) -> str | None:
     """Si la operación trae como cliente_nombre un pronombre ("ella"), el motivo; si no, None."""
     nombre = argumentos.get("cliente_nombre")
