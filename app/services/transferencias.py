@@ -195,62 +195,37 @@ def mismo_nombre(a: str, b: str) -> bool:
     return coinciden >= min(2, len(ta), len(tb))
 
 
-def _total_de(argumentos: dict) -> int | None:
-    if argumentos.get("monto_total") is not None:
-        return int(argumentos["monto_total"])
-    lineas = argumentos.get("lineas") or []
-    return int(sum(l.get("monto") or 0 for l in lineas)) if lineas else None
+def cita_un_aviso(cita: str | None) -> bool:
+    """¿El mensaje responde CITANDO un aviso de transferencia del bot?"""
+    return bool(_AVISO_CITADO.search(cita or ""))
 
 
-def aplicar_transferencia(contenido: dict, tipo: str, texto: str, cands: list[dict], nombre_de) -> dict | None:
+def aplicar_transferencia(contenido: dict, tipo: str, texto: str, cands: list[dict], nombre_de,
+                          cita_aviso: bool = False) -> bool:
     """
-    Recorre las operaciones que el modelo propuso (`contenido` según `tipo`: una acción o un lote). Si una es de la
-    persona de una transferencia avisada y el mensaje no dice «efectivo», su método pasa a TRANSFERENCIA (se cambia
-    ahí mismo, antes de guardar la propuesta). `nombre_de(argumentos)` da el nombre del cliente de esa operación.
-    Devuelve {"monto_transferencia", "total"} de la primera coincidencia, o None.
+    Recorre las operaciones que el modelo propuso (`contenido` según `tipo`: una acción o un lote) y pasa a
+    TRANSFERENCIA las que estaban en EFECTIVO por defecto (se cambia ahí mismo, antes de guardar la propuesta):
+      - si el mensaje CITA el aviso de la transferencia: todas, sean de quien sean (quien transfiere puede pagar por
+        otras personas);
+      - si no lo cita: las de la persona de una transferencia recién avisada (`nombre_de(argumentos)` da el nombre).
+    Si el mensaje dice «efectivo» no se cambia nada; un método ya dicho (Nequi, QR…) se respeta. El monto de la
+    transferencia NO se usa para nada: cada pago sale del catálogo y de lo que escribió quien atiende el gimnasio.
+    Devuelve True si alguna operación estaba ligada a la transferencia.
     """
     acciones = [contenido] if tipo == "accion_pendiente_confirmacion" else (contenido.get("acciones") or [])
     dijo_efectivo = bool(_DICE_EFECTIVO.search(_sin_tildes(texto)))
-    for i, accion in enumerate(acciones):
+    ligada = False
+    for accion in acciones:
         args = accion.get("argumentos") or {}
         if not args.get("metodo_pago"):
             continue
         nombre = nombre_de(args)
-        c = next((c for c in cands if nombre and mismo_nombre(nombre, c["nombre"])), None)
-        if c is None:
+        if not (cita_aviso or any(nombre and mismo_nombre(nombre, c["nombre"]) for c in cands)):
             continue
+        ligada = True
         if args["metodo_pago"] == "EFECTIVO" and not dijo_efectivo:
             args["metodo_pago"] = "TRANSFERENCIA"
-        return {"monto_transferencia": c["monto"], "total": _total_de(args), "indice": i}
-    return None
-
-
-def nota_de_transferencia(coincidencia: dict, quito_productos: bool) -> str | None:
-    """
-    Cláusula que se pega a la frase de siempre («Voy a registrar un pago de … por TRANSFERENCIA (…) y los $4.500 de
-    productos no se registran. ¿Confirmas? (sí/no)») cuando lo transferido no es lo que se registra.
-    """
-    t, total = coincidencia["monto_transferencia"], coincidencia["total"]
-    if total is None or t == total:
-        return None
-    if t > total:
-        resto = pesos(t - total)
-        return (f"y los {resto} de productos no se registran" if quito_productos
-                else f"y los {resto} restantes de la transferencia no se registran")
-    return f"(ojo: la transferencia fue de {pesos(t)}, menos que este pago)"
-
-
-def pegar_nota(mensaje: str, nota: str, indice: int, es_lote: bool) -> str:
-    """Mete la cláusula en la frase de la operación (una sola, o la línea «N) …» de un lote), sin agregar mensajes."""
-    if es_lote:
-        lineas = mensaje.split("\n")
-        for k, l in enumerate(lineas):
-            if l.startswith(f"{indice + 1}) "):
-                lineas[k] = f"{l} {nota}"
-                return "\n".join(lineas)
-        return f"{mensaje}\n{nota}"
-    cabeza, sep, cola = mensaje.rpartition(". ¿Confirmas?")
-    return f"{cabeza} {nota}{sep}{cola}" if sep else f"{mensaje} {nota}"
+    return ligada
 
 
 def consumir_las_nombradas(texto: str, ahora: datetime | None = None) -> None:

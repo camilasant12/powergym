@@ -15,7 +15,7 @@ from app.services import fechas, transferencias
 from app.services.aclaraciones import quitar_productos
 from app.services.transferencias import (
     Transferencia, aplicar_transferencia, consumir_las_nombradas, contexto_de_transferencias, mismo_nombre,
-    nota_de_transferencia, pegar_nota, recordar,
+    cita_un_aviso, recordar,
 )
 
 TEL = "573001234567"
@@ -204,6 +204,9 @@ def test_el_aviso_del_router_queda_recordado(monkeypatch):
 FRANCIELY = {"nombre": "Franciely Gilleny Cuache Fernandez", "monto": 9500, "cuando": ""}
 
 
+Transferencia_100K = {"nombre": "Camila Santos", "monto": 100000, "cuando": ""}
+
+
 def _pago(nombre, metodo="EFECTIVO", total=5000):
     return {"tool": "registrar_pago", "argumentos": {
         "cliente_nombre": nombre, "metodo_pago": metodo, "monto_total": total,
@@ -218,7 +221,7 @@ def test_la_operacion_de_quien_transfirio_queda_por_transferencia():
     accion = _pago("Franciely Cuache")
     c = aplicar_transferencia(accion, "accion_pendiente_confirmacion", "Rutina", [FRANCIELY], _nombre)
     assert accion["argumentos"]["metodo_pago"] == "TRANSFERENCIA"
-    assert c == {"monto_transferencia": 9500, "total": 5000, "indice": 0}
+    assert c is True
 
 
 def test_si_dijeron_efectivo_se_respeta():
@@ -229,14 +232,14 @@ def test_si_dijeron_efectivo_se_respeta():
 
 def test_el_pago_de_otra_persona_no_se_toca():
     accion = _pago("Marly Vargas")
-    assert aplicar_transferencia(accion, "accion_pendiente_confirmacion", "Marly Vargas rutina", [FRANCIELY], _nombre) is None
+    assert aplicar_transferencia(accion, "accion_pendiente_confirmacion", "Marly Vargas rutina", [FRANCIELY], _nombre) is False
     assert accion["argumentos"]["metodo_pago"] == "EFECTIVO"
 
 
 def test_un_metodo_ya_dicho_no_se_cambia_pero_si_se_reconoce_la_transferencia():
     accion = _pago("Franciely Cuache", metodo="NEQUI")
     c = aplicar_transferencia(accion, "accion_pendiente_confirmacion", "Franciely rutina nequi", [FRANCIELY], _nombre)
-    assert accion["argumentos"]["metodo_pago"] == "NEQUI" and c is not None
+    assert accion["argumentos"]["metodo_pago"] == "NEQUI" and c is True
 
 
 def test_en_un_lote_solo_cambia_la_operacion_de_quien_transfirio():
@@ -252,29 +255,36 @@ def test_nombres_del_banco_y_del_cliente_se_reconocen():
     assert not mismo_nombre("Juan Pérez", "Juan Gómez")
 
 
-def test_nota_cuando_lo_transferido_es_mas_que_lo_que_se_registra():
-    c = {"monto_transferencia": 9500, "total": 5000}
-    assert nota_de_transferencia(c, True) == "y los $4.500 de productos no se registran"
-    assert nota_de_transferencia(c, False) == "y los $4.500 restantes de la transferencia no se registran"
+def test_citando_el_aviso_todas_las_operaciones_del_mensaje_son_por_transferencia():
+    # Chelsea transfirió y pagó por ella y por su amiga: cada pago es aparte, y los dos quedan por transferencia
+    lote = {"acciones": [_pago("Camila Santos", total=50000), _pago("Laura Pérez", total=50000)], "dudas": []}
+    assert aplicar_transferencia(lote, "lote_pendiente_confirmacion", "Camila mensualidad y Laura mensualidad",
+                                 [Transferencia_100K], _nombre, cita_aviso=True)
+    assert [a["argumentos"]["metodo_pago"] for a in lote["acciones"]] == ["TRANSFERENCIA", "TRANSFERENCIA"]
 
 
-def test_sin_nota_si_coincide_y_aviso_si_es_menos():
-    assert nota_de_transferencia({"monto_transferencia": 5000, "total": 5000}, True) is None
-    assert "menos que este pago" in nota_de_transferencia({"monto_transferencia": 4500, "total": 50000}, False)
+def test_sin_citar_solo_cambia_el_de_quien_transfirio_y_el_otro_queda_en_efectivo():
+    lote = {"acciones": [_pago("Camila Santos", total=50000), _pago("Laura Pérez", total=50000)], "dudas": []}
+    aplicar_transferencia(lote, "lote_pendiente_confirmacion", "Camila mensualidad y Laura mensualidad",
+                          [Transferencia_100K], _nombre)
+    assert [a["argumentos"]["metodo_pago"] for a in lote["acciones"]] == ["TRANSFERENCIA", "EFECTIVO"]
 
 
-def test_la_nota_va_dentro_de_la_frase_de_siempre():
-    msg = "Voy a registrar un pago de $5.000 de Franciely por TRANSFERENCIA (Rutina: $5.000). ¿Confirmas? (sí/no)"
-    assert pegar_nota(msg, "y los $4.500 de productos no se registran", 0, False) == (
-        "Voy a registrar un pago de $5.000 de Franciely por TRANSFERENCIA (Rutina: $5.000) "
-        "y los $4.500 de productos no se registran. ¿Confirmas? (sí/no)")
+def test_citando_el_aviso_pero_diciendo_efectivo_se_respeta_el_efectivo():
+    accion = _pago("Laura Pérez", total=50000)
+    aplicar_transferencia(accion, "accion_pendiente_confirmacion", "Laura mensualidad efectivo", [], _nombre, cita_aviso=True)
+    assert accion["argumentos"]["metodo_pago"] == "EFECTIVO"
 
 
-def test_la_nota_en_un_lote_va_en_la_linea_de_esa_operacion():
-    msg = "Entendí 2 operaciones:\n1) registrar A\n2) registrar B\n\n¿Confirmas las 2? (sí/no)"
-    assert pegar_nota(msg, "y los $4.500 de productos no se registran", 1, True) == (
-        "Entendí 2 operaciones:\n1) registrar A\n2) registrar B y los $4.500 de productos no se registran"
-        "\n\n¿Confirmas las 2? (sí/no)")
+def test_el_monto_de_la_transferencia_no_cambia_nada():
+    accion = _pago("Camila Santos", total=50000)
+    aplicar_transferencia(accion, "accion_pendiente_confirmacion", "Camila mensualidad", [Transferencia_100K], _nombre)
+    assert accion["argumentos"]["monto_total"] == 50000 and accion["argumentos"]["lineas"][0]["monto"] == 50000
+
+
+def test_cita_un_aviso():
+    assert cita_un_aviso("💸 Llegó una transferencia de Camila Santos por $100.000 (19/12 a las 10:00).")
+    assert not cita_un_aviso("Hola") and not cita_un_aviso(None)
 
 
 def test_por_el_webhook_rutina_y_gatorade_tras_una_transferencia(cliente_http, monkeypatch):
@@ -293,5 +303,5 @@ def test_por_el_webhook_rutina_y_gatorade_tras_una_transferencia(cliente_http, m
     r = cliente_http.post("/webhook", json=_payload("Rutina y un Gatorade", "x1")).json()
     assert vistos["texto"] == "Rutina"                      # el modelo no ve el Gatorade
     assert "Franciely Gilleny Cuache Fernandez" in vistos["nota"]
-    assert r["respuesta"] == ("Voy a registrar un pago de $5.000 por TRANSFERENCIA "
-                              "y los $4.500 de productos no se registran. ¿Confirmas? (sí/no)")
+    # misma frase de siempre: sin cláusulas sobre montos de la transferencia ni de productos
+    assert r["respuesta"] == "Voy a registrar un pago de $5.000 por TRANSFERENCIA. ¿Confirmas? (sí/no)"

@@ -16,8 +16,7 @@ from app.services.confirmaciones import (
 )
 from app.services.agente import manejar_resultado_agente, procesar_mensaje_con_agente, resolver_duda
 from app.services.transferencias import (
-    aplicar_transferencia, candidatas, consumir_las_nombradas, contexto_de_transferencias, nota_de_transferencia,
-    pegar_nota,
+    aplicar_transferencia, candidatas, consumir_las_nombradas, contexto_de_transferencias, cita_un_aviso,
 )
 from app.services.aclaraciones import (
     aclaraciones_para_respuesta_implicita, detectar_respuesta_duda, dudas_de_la_cita, filtro_de_charla_activo,
@@ -377,23 +376,18 @@ async def recibir_mensaje(
             nota = contexto_de_transferencias(cita=citado)
             extra = {"contexto_extra": nota} if nota else {}
             resultado_agente = procesar_mensaje_con_agente(db, contenido, reportado_por=reportado_por, **extra)
-            # Si la operación es de quien acaba de transferir y no dijeron «efectivo», se registra por TRANSFERENCIA
-            coincidencia = None
+            # El aviso de transferencia es solo un aviso: lo que vale es lo que escribe quien atiende el gimnasio. Si el
+            # mensaje CITA el aviso, sus operaciones se registran por TRANSFERENCIA; si no, solo las de quien transfirió
+            # (y si dicen «efectivo» o ya traen otro método, se respeta). Sin nada de eso, el método sigue siendo el de siempre.
             if cands and resultado_agente.get("tipo") in ("accion_pendiente_confirmacion", "lote_pendiente_confirmacion"):
-                coincidencia = aplicar_transferencia(
+                aplicar_transferencia(
                     resultado_agente["contenido"], resultado_agente["tipo"], contenido, cands,
-                    lambda args: _nombre_de_operacion(db, args))
+                    lambda args: _nombre_de_operacion(db, args), cita_aviso=cita_un_aviso(citado))
             resultado_final = manejar_resultado_agente(
                 db, resultado_agente, telefono=telefono, contenido=contenido, reportado_por=reportado_por
             )
-            if resultado_final.get("status") == "esperando_confirmacion":
-                aviso = nota_de_transferencia(coincidencia, quito_productos) if coincidencia else None
-                if aviso:   # misma frase de siempre, con la cláusula dentro; no es un mensaje nuevo
-                    resultado_final["mensaje_bot"] = pegar_nota(
-                        resultado_final.get("mensaje_bot") or "", aviso, coincidencia["indice"],
-                        resultado_agente["tipo"] == "lote_pendiente_confirmacion")
-                if nota:
-                    consumir_las_nombradas(resultado_final.get("mensaje_bot") or "")   # esa transferencia ya se atendió
+            if resultado_final.get("status") == "esperando_confirmacion" and nota:
+                consumir_las_nombradas(resultado_final.get("mensaje_bot") or "")   # esa transferencia ya se atendió
             print(f"MENSAJE PROCESADO: {resultado_final}")
             return _unir_previo(previo, _con_respuesta(resultado_final))
 
