@@ -290,6 +290,38 @@ def _nombre_ya_confirmado(texto: str, nombre_completo: str | None = None) -> boo
                 and " ".join(dicha.split()) in _AFIRMACIONES)
 
 
+def _una_letra_de_diferencia(a: str, b: str) -> bool:
+    """Palabras que difieren en una letra puesta, quitada o cambiada. Mario/Maria o Juan/Juana (el género) no cuentan."""
+    if a == b or abs(len(a) - len(b)) > 1 or min(len(a), len(b)) < 4:
+        return False
+    corta, larga = sorted((a, b), key=len)
+    if len(a) == len(b):
+        difiere = [i for i, (x, y) in enumerate(zip(a, b)) if x != y]
+        if len(difiere) != 1:
+            return False
+        return not (difiere[0] == len(a) - 1 and {a[-1], b[-1]} == {"a", "o"})
+    # una letra de más: larga = corta con una letra metida
+    for i in range(len(larga)):
+        if larga[:i] + larga[i + 1:] == corta:
+            return not (i == len(larga) - 1 and larga[-1] in "ao")
+    return False
+
+
+def _mismo_nombre_casi(escrito: str, completo: str) -> bool:
+    """
+    ¿El nombre escrito es, de forma segura, el del cliente de la base?
+    - es el de la base con palabras de más («Nelson Enrique Grajales Mejia» → «Nelson Grajales»), o
+    - tiene las mismas palabras y SOLO UNA difiere en una letra («Yolima ureña» → «Yolima Urueña»).
+    """
+    e, c = normalizar_nombre(escrito).split(), normalizar_nombre(completo).split()
+    if len(c) >= 2 and set(c) <= set(e):
+        return True
+    if len(e) == len(c) and len(c) >= 2:
+        distintas = [(x, y) for x, y in zip(e, c) if x != y]
+        return len(distintas) == 1 and _una_letra_de_diferencia(*distintas[0])
+    return False
+
+
 def pregunta_nombre_parcial(db: Session, buscados: list[tuple[str, list[int]]], entrada: dict,
                             texto: str | None = None) -> str | None:
     """
@@ -316,6 +348,12 @@ def pregunta_nombre_parcial(db: Session, buscados: list[tuple[str, list[int]]], 
         palabras = set(normalizar_nombre(e).split())
         if len(palabras) >= 2 and palabras <= palabras_completo:
             return None
+    # Un único candidato y el nombre escrito es el de la base con algo más (el nombre completo del banco) o con una
+    # sola letra distinta en una palabra («ureña» / «Urueña»): se asume. La frase de confirmación ya dice el nombre
+    # de la base, así que el sí/no cubre las dos cosas.
+    unicos = {e: ids for e, ids in buscados if cid in ids}
+    if all(len(set(unicos[e])) == 1 and _mismo_nombre_casi(e, completo) for e in escritos):
+        return None
     return (f"Escribieron «{escritos[0]}» y encontré a {completo}. ¿Es esa persona? Responde «sí», o dime el "
             f"nombre completo (o «cliente nuevo» si es otra persona).")
 

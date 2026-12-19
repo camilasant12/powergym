@@ -206,3 +206,31 @@ def test_si_tras_contestar_falta_otra_cosa_el_bot_la_dice(db, monkeypatch):
     assert f"D{a.id} descartar" in r["mensaje_bot"]
     db.refresh(a)
     assert a.pregunta_generada.startswith("Escribieron")        # la duda guardada no se ensucia
+
+
+# --- nombre casi igual al de la base y UN solo candidato: se asume (el «¿Confirmas?» muestra el nombre de la base) ---
+@pytest.mark.parametrize("escrito, en_base", [
+    ("Nelson Enrique Grajales Mejia", "Nelson Grajales"),      # nombre completo del banco; la base lo tiene corto
+    ("Yolima ureña", "Yolima Urueña"),                          # una letra de menos
+    ("Maria Gonzales", "Maria González"),                       # z / s
+    ("Laura Julianna Trujillo", "Laura Juliana Trujillo"),     # una letra de más
+])
+def test_nombres_casi_iguales_con_un_solo_candidato_no_se_preguntan(monkeypatch, escrito, en_base):
+    from app.services import agente
+    monkeypatch.setattr(agente.gym, "nombre_cliente", lambda db, cid: en_base)
+    assert agente.pregunta_nombre_parcial(None, [(escrito, [9])], {"cliente_id": 9}) is None
+
+
+@pytest.mark.parametrize("escrito, en_base, ids", [
+    ("Mario Lopez", "Maria Lopez", [9]),                       # el género cambia de persona
+    ("Juan Perez", "Juana Perez", [9]),
+    ("Yolima ureña", "Yolima Urueña", [9, 10]),                # dos candidatos: se pregunta
+    ("Nelson Enrique Grajales Mejia", "Nelson Grajales", [9, 10]),
+    ("Julian", "Julian Garcia", [9]),                          # una sola palabra
+    ("Ana Gomez", "Ana Rojas", [9]),                           # otro apellido
+    ("Camilo Pruba", "Camilo Prueba Nuevo", [9]),              # distinto número de palabras y letras
+])
+def test_nombres_distintos_o_con_varios_candidatos_si_se_preguntan(monkeypatch, escrito, en_base, ids):
+    from app.services import agente
+    monkeypatch.setattr(agente.gym, "nombre_cliente", lambda db, cid: en_base)
+    assert agente.pregunta_nombre_parcial(None, [(escrito, ids)], {"cliente_id": 9})

@@ -204,8 +204,8 @@ def test_nombre_que_no_coincide_exacto_pregunta_si_es_ese_cliente(monkeypatch):
     monkeypatch.setattr(agente.gym, "nombre_cliente", lambda db, cid: "Laura Juliana Trujillo")
     q = agente.pregunta_nombre_parcial(None, [("Juliana", [5])], {"cliente_id": 5})
     assert "Juliana" in q and "Laura Juliana Trujillo" in q
-    # un error de tipeo tampoco se asume
-    assert agente.pregunta_nombre_parcial(None, [("Laura Julianna Trujillo", [5])], {"cliente_id": 5})
+    # un error de tipeo de más de una letra tampoco se asume (una sola letra sí: ver test_nombres_casi_iguales)
+    assert agente.pregunta_nombre_parcial(None, [("Laura Julianaa Trujilo", [5])], {"cliente_id": 5})
     # exacto (mayúsculas y tildes no cuentan), o si alguna búsqueda fue exacta: no pregunta
     assert agente.pregunta_nombre_parcial(None, [("laura juliana trujillo", [5])], {"cliente_id": 5}) is None
     assert agente.pregunta_nombre_parcial(None, [("Juliana", [5]), ("Laura Juliana Trujillo", [5])], {"cliente_id": 5}) is None
