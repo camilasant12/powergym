@@ -52,11 +52,19 @@ def test_el_reporte_incluye_deudas_y_dudas_con_su_estado(db, cliente):
     texto = generar_reporte_dia(db)
     assert "Deudas nuevas (1)" in texto and "debe $15.000 (rutina)" in texto
     assert f"Dudas pendientes (1)" in texto and f"D{pendiente.id} · Guillén" in texto
-    assert f"Resueltas hoy: D{resuelta.id}" in texto
+    assert "Resueltas hoy" not in texto and f"D{resuelta.id}" not in texto   # el reporte no lista las resueltas
 
 
-def test_sin_dudas_lo_dice(db):
-    assert "No hay dudas pendientes" in generar_reporte_dia(db)
+def test_sin_dudas_no_se_muestra_nada_de_dudas(db):
+    texto = generar_reporte_dia(db)
+    assert "dudas" not in texto.lower()
+
+
+def test_el_reporte_ya_no_trae_los_vencimientos(db, monkeypatch):
+    from app.services import gym
+    monkeypatch.setattr(gym, "obtener_membresias_por_vencer", lambda db, **k: [
+        {"cliente_nombre": "Ana", "fecha_fin": __import__("datetime").date(2026, 11, 23), "dias_restantes": 1}])
+    assert "vencer" not in generar_reporte_dia(db).lower() and "Ana" not in generar_reporte_dia(db)
 
 
 def test_el_comando_reporte(db, cliente):

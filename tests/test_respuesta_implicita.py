@@ -145,6 +145,8 @@ def test_pasada_la_ventana_el_mensaje_va_directo_al_agente(sqlite_app, monkeypat
     nuevos = []
     monkeypatch.setattr(webhook, "procesar_mensaje_con_agente",
                         lambda db, contenido, reportado_por: nuevos.append(contenido) or {"tipo": "ignorado", "contenido": "x", "uso": {}})
+    # «Sharith Sáenz» es un cliente: un nombre suelto no es charla, se manda al modelo
+    monkeypatch.setattr(webhook.gym, "buscar_cliente", lambda db, nombre, umbral=80: [object()])
     TestClient(app).post("/webhook", json=_payload("Sharith Sáenz", "w3"))
     assert llamado == [] and nuevos == ["Sharith Sáenz"]
 

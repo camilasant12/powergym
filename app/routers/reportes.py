@@ -2,7 +2,7 @@ from datetime import date
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.services.reportes import generar_reporte_dia, get_cierre_diario
+from app.services.reportes import generar_reporte_dia, get_cierre_diario, mensaje_de_vencimientos
 
 
 router = APIRouter(
@@ -32,3 +32,16 @@ def mensaje_del_dia(fecha: date | None = None, solo_si_hay_actividad: bool = Fal
         if not (d["pagos"] or d["anulados"] or d["deudas"]):
             return {"fecha": dia.isoformat(), "respuesta": None}
     return {"fecha": dia.isoformat(), "respuesta": generar_reporte_dia(db, dia)}
+
+
+@router.get("/vencimientos")
+def vencimientos_del_dia(fecha: date | None = None, solo_si_hay_actividad: bool = True,
+                         db: Session = Depends(get_db)):
+    """
+    El aviso de vencimientos ya redactado (solo las que vencen hoy); el gateway lo pide por la mañana.
+    Si no vence ninguna, "respuesta" dice «Hoy no se le vence a nadie»: se envía igual.
+    """
+    from app.services import fechas
+    dia = fecha or fechas.hoy()
+    return {"fecha": dia.isoformat(), "respuesta": mensaje_de_vencimientos(db)}
+

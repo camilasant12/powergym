@@ -83,7 +83,17 @@ def ids_parecidos(nombres: dict, nombre_buscado: str, umbral: int = 80) -> set:
     # Con dos clientes de nombre idéntico vuelven los dos y sigue siendo ambiguo.
     buscado = normalizar_nombre(nombre_buscado)
     exactos = [cid for cid in matches_id if normalizar_nombre(nombres[cid]) == buscado]
-    return set(exactos or matches_id)
+    if exactos:
+        return set(exactos)
+    # Si TODAS las palabras escritas están en el nombre de un único cliente («Santiago Díaz» dentro de
+    # «Santiago Díaz Tobarias»), es ese: los demás «Santiago» que la comparación aproximada también trae no
+    # son candidatos. Con dos o más que lo contengan sigue siendo ambiguo.
+    palabras = set(buscado.split())
+    if palabras:
+        contenidos = [cid for cid in matches_id if palabras <= set(normalizar_nombre(nombres[cid]).split())]
+        if len(contenidos) == 1:
+            return set(contenidos)
+    return set(matches_id)
 
 
 #Create a new customer. If the customer already exists, return the existing one. Otherwise, create a new one and return it.

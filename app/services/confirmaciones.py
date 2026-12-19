@@ -1,4 +1,5 @@
 # app/services/confirmaciones.py
+import json
 import os
 import re
 from decimal import Decimal
@@ -178,11 +179,65 @@ def rechazar_con_correccion(db: Session, telefono: str, texto: str,
             f"Corrección recibida: \"{m.group('correccion').strip()}\"")
 
 
+def minutos_duplicado() -> int:
+    """Cuánto cuenta una operación ya confirmada para reconocer una repetida (DUPLICADO_MINUTOS, 10 por defecto)."""
+    try:
+        return int(os.getenv("DUPLICADO_MINUTOS", "10"))
+    except ValueError:
+        return 10
+
+
+# Lo que no define la operación: quién la reportó y las marcas internas de dudas. Dos personas que reportan el mismo
+# pago (o la misma persona dos veces) son la MISMA operación.
+_NO_DEFINE_LA_OPERACION = {MARCA_DUDA, "dudas", "dudas_ids", "reportado_por"}
+
+
+def _firma(tool: str, argumentos: dict) -> str:
+    limpio = {k: v for k, v in (argumentos or {}).items() if k not in _NO_DEFINE_LA_OPERACION}
+    return json.dumps([tool, limpio], sort_keys=True, default=str, ensure_ascii=False)
+
+
+def _operaciones_de(accion: AccionPendiente) -> list[tuple[str, dict]]:
+    if accion.tool == "lote":
+        return [(a["tool"], a["argumentos"]) for a in accion.argumentos.get("acciones", [])]
+    return [(accion.tool, accion.argumentos)]
+
+
+def operacion_repetida(db: Session, tool: str, argumentos: dict, excepto_id: int | None = None,
+                       ahora: datetime | None = None) -> AccionPendiente | None:
+    """
+    La propuesta ya CONFIRMADA hace poco con exactamente esta misma operación (mismo cliente, monto, método, concepto…),
+    o None. Evita registrar dos veces lo mismo cuando dos propuestas iguales esperaban el sí (un reporte repetido,
+    dos personas reportando lo mismo) y un solo «sí» las confirma a las dos.
+    """
+    ahora = ahora or datetime.now(timezone.utc)
+    limite = ahora - timedelta(minutes=minutos_duplicado())
+    firma = _firma(tool, argumentos)
+    recientes = (
+        db.query(AccionPendiente)
+        .filter(AccionPendiente.estado == EstadoAccionPendiente.CONFIRMADA, AccionPendiente.timestamp >= limite)
+        .order_by(AccionPendiente.id.desc())
+        .all()
+    )
+    for otra in recientes:
+        if otra.id == excepto_id:
+            continue
+        if any(_firma(t, a) == firma for t, a in _operaciones_de(otra)):
+            return otra
+    return None
+
+
 def _confirmar_una(db: Session, accion: AccionPendiente, telefono: str) -> dict:
     if accion.tool == "lote":
         return _ejecutar_lote(db, accion, telefono)
 
     accion_id = accion.id
+    if operacion_repetida(db, accion.tool, accion.argumentos, excepto_id=accion_id):
+        accion.estado = EstadoAccionPendiente.EXPIRADA     # descartada: no se repite
+        db.commit()
+        _resolver_duda_de(db, accion)                       # la duda de la que salió ya quedó atendida
+        return {"tipo": "ejecutada", "duplicada": True, "resultado": {"duplicada": True},
+                "mensaje_bot": "↩️ Ya había registrado exactamente esto hace un momento: no lo repetí."}
     try:
         resultado = ejecutar_tool(
             db, accion.tool, _sin_marca_de_duda(accion.argumentos), mensaje_original=accion.mensaje_original
@@ -234,7 +289,7 @@ def _rechazar_una(db: Session, accion: AccionPendiente) -> dict:
 def _confirmar_varias(db: Session, acciones: list[AccionPendiente], telefono: str) -> dict:
     """Un «sí» a varias propuestas pendientes: se confirman todas, en orden, y se responde con un solo resumen."""
     lineas, resultados = [], []
-    registradas = fallidas = 0
+    registradas = fallidas = repetidas = 0
     for accion in acciones:
         descripcion = "; ".join(_descripciones(db, accion))     # antes de ejecutar: después puede cambiar
         r = _confirmar_una(db, accion, telefono)
@@ -243,15 +298,20 @@ def _confirmar_varias(db: Session, acciones: list[AccionPendiente], telefono: st
             lineas.append(f"⚠️ {descripcion}: {r['mensaje_bot']}")
             continue
         resultados.append(r["resultado"])
-        if accion.tool == "lote":
+        if r.get("duplicada"):
+            repetidas += 1
+            lineas.append(f"↩️ {descripcion}: ya estaba registrado, no lo repetí")
+        elif accion.tool == "lote":
             registradas += r["registradas"]
             fallidas += r["fallidas"]
             lineas.append(r["mensaje_bot"])
         else:
             registradas += 1
             lineas.append(f"✅ {descripcion}")
+    encabezado = (f"Listo: {registradas} operaciones registradas." if registradas or not repetidas
+                  else "Ya estaba registrado: no repetí nada.")
     return {"tipo": "ejecutada", "resultado": resultados, "registradas": registradas, "fallidas": fallidas,
-            "mensaje_bot": f"Listo: {registradas} operaciones registradas.\n" + "\n".join(lineas)}
+            "mensaje_bot": encabezado + "\n" + "\n".join(lineas)}
 
 
 def procesar_respuesta_confirmacion(db: Session, telefono: str, texto: str,
@@ -344,6 +404,9 @@ def _ejecutar_lote(db: Session, accion: AccionPendiente, telefono: str) -> dict:
 
     resultados = []
     for item in accion.argumentos["acciones"]:
+        if operacion_repetida(db, item["tool"], item["argumentos"], excepto_id=accion.id):
+            resultados.append({"tool": item["tool"], "ok": True, "duplicada": True, "resultado": {"duplicada": True}})
+            continue
         try:
             r = ejecutar_tool(db, item["tool"], item["argumentos"], mensaje_original=accion.mensaje_original)
             resultados.append({"tool": item["tool"], "ok": True, "resultado": r})
@@ -351,11 +414,14 @@ def _ejecutar_lote(db: Session, accion: AccionPendiente, telefono: str) -> dict:
             db.rollback()   # un ítem que falla no arrastra a los demás
             resultados.append({"tool": item["tool"], "ok": False, "error": str(e)})
 
-    registradas = sum(r["ok"] for r in resultados)
-    if registradas:
+    repetidas = sum(1 for r in resultados if r.get("duplicada"))
+    registradas = sum(r["ok"] for r in resultados) - repetidas
+    if registradas or repetidas:
         _resolver_duda_de(db, accion)      # si todo falló, la duda de la que salió sigue pendiente
     dudas = accion.argumentos.get("dudas", [])
     partes = [f"Listo: {registradas} operaciones registradas."]
+    if repetidas:
+        partes.append(f"↩️ {repetidas} ya {'estaba registrada' if repetidas == 1 else 'estaban registradas'}: no {'la' if repetidas == 1 else 'las'} repetí.")
     abiertas = _dudas_abiertas_de(db, accion)      # las que se mostraron junto con la propuesta
     if abiertas:
         partes.append("Siguen abiertas: " + ", ".join(f"D{a.id}" for a in abiertas) + ".")

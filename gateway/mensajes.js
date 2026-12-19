@@ -9,15 +9,36 @@ export function numeroDeJid(jid) {
 }
 
 /**
+ * LID_TELEFONOS="136154775077049:573001112233,..." -> { '136154775077049': '573001112233' }.
+ * Para quien tiene nombre de usuario en WhatsApp: en los grupos WhatsApp oculta su teléfono y solo manda un ID
+ * interno ("...@lid"), así que el teléfono de esa persona se declara aquí. Pares mal formados se ignoran.
+ */
+export function parseLidTelefonos(valor) {
+  const mapa = {}
+  for (const par of String(valor ?? '').split(',')) {
+    const [lid, telefono] = par.split(':').map((x) => (x ?? '').replace(/\D/g, ''))
+    if (lid && telefono) mapa[lid] = telefono
+  }
+  return mapa
+}
+
+/**
  * Teléfono de quien escribió en un grupo.
  * En grupos, key.participant trae al autor. Si WhatsApp lo manda como LID
- * (identificador anónimo, "...@lid"), el teléfono real viene en key.participantAlt.
+ * (identificador anónimo, "...@lid"), el teléfono real viene en key.participantAlt; si tampoco viene (la persona
+ * tiene nombre de usuario y oculta su número), se busca el LID en `lidATelefono` (variable LID_TELEFONOS).
  * Devuelve null si no se puede saber el teléfono: en ese caso NO se reenvía.
  */
-export function telefonoDelAutor(key) {
+export function telefonoDelAutor(key, lidATelefono = {}) {
   const candidatos = [key?.participant, key?.participantAlt]
   for (const jid of candidatos) {
     if (jid && String(jid).endsWith('@s.whatsapp.net')) return numeroDeJid(jid)
+  }
+  for (const jid of candidatos) {
+    if (jid && String(jid).endsWith('@lid')) {
+      const telefono = lidATelefono[numeroDeJid(jid)]
+      if (telefono) return telefono
+    }
   }
   return null
 }

@@ -145,3 +145,11 @@ def cliente(db):
     db.refresh(cliente)
 
     return cliente
+
+@pytest.fixture(autouse=True)
+def _sin_transferencias_recientes():
+    """Los avisos de transferencia recientes viven en memoria: ningún test debe heredar los de otro."""
+    from app.services import transferencias
+    transferencias._RECIENTES.clear()
+    yield
+    transferencias._RECIENTES.clear()

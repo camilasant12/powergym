@@ -1,5 +1,6 @@
 # app/services/agente.py
 import os
+import re
 import json
 from anthropic import Anthropic
 from sqlalchemy.orm import Session
@@ -7,7 +8,8 @@ from sqlalchemy.orm import Session
 from app.services.consultas import texto_de_lecturas
 from app.services.agente_tools import (
     TOOLS, TOOLS_ESCRITURA, TOOLS_CONSULTA, ejecutar_tool, validar_pago_deuda, formatear_confirmacion, formatear_confirmacion_lote,
-    completar_montos, validar_cliente_referencia, validar_montos_contra_catalogo, pregunta_monto_no_cuadra, como_abono, restaurar_monto, repartir_pagos_de_varias_personas, resolver_cliente_exacto,
+    completar_montos, validar_cliente_referencia, validar_montos_contra_catalogo, pregunta_monto_no_cuadra, como_abono, restaurar_monto, repartir_pagos_de_varias_personas, resolver_cliente_exacto, sin_telefonos,
+    limpiar_cliente_id, validar_cliente_presente,
 )
 from app.services.aclaraciones import (
     es_cierre_manual, formatear_preguntas, guardar_dudas, preguntar_dudas, resolver_aclaracion, unir_preguntas,
@@ -79,9 +81,10 @@ membresías, pagos, deudas y ventas de productos.
   rutina") aplica PRODUCTOS Y RUTINAS.
 - FECHA DE INICIO. Si el mensaje dice desde cuándo empieza o empezó la membresía ("inicio 14 de
   octubre", "empezó el 14", "desde el 14/10"), manda ese día en fecha_inicio (YYYY-MM-DD) en
-  registrar_pago o registrar_pago_parcial. Es un pago tardío: la fecha del pago sigue siendo hoy. Pasar
+  registrar_pago o registrar_pago_parcial. Una fecha escrita junto al pago de una membresía, aunque no
+  diga "inicio" ni "desde", es el día en que empieza esa membresía. Es un pago tardío: la fecha del pago sigue siendo hoy. Pasar
   una fecha escrita a YYYY-MM-DD no es calcular: usa el año de "Hoy es ..." (el anterior solo si de otra
-  forma sería futura). Si no menciona inicio, NO mandes fecha_inicio. Si la fecha es relativa o confusa
+  forma sería futura). Si no trae ninguna fecha, NO mandes fecha_inicio. Si la fecha es relativa o confusa
   ("hace una semana", "el lunes"), pide aclaración.
 - PAGAR UNA DEUDA. Si dicen que alguien "pagó" o "abonó" un monto SIN decir concepto ("Galindo pagó
   6.900", "Galindo abonó 3 mil") o que pagó "la deuda", busca a la persona con buscar_cliente. Si el
@@ -257,12 +260,71 @@ def _armar_system(catalogo: dict) -> list:
     ]
 
  
-def _nombre_ya_confirmado(texto: str) -> bool:
-    """Estamos procesando la respuesta a la pregunta del NOMBRE ("Escribieron «…» y encontré a …"): ya se confirmó."""
-    return "Respuesta recibida" in texto and "Escribieron «" in texto
+_RESPUESTA_RECIBIDA = re.compile(r'Respuesta recibida:\s*"(.*)"\s*$', re.DOTALL)
+_PREGUNTA_HECHA = re.compile(r'Pregunta que se hizo:\s*"(.*?)"\s*\n\s*Respuesta recibida', re.DOTALL)
+_AFIRMACIONES = {"si", "sii", "siii", "ese", "esa", "ella", "el", "correcto", "claro", "exacto", "dale", "ok",
+                 "listo", "confirmo", "si ese", "si esa", "si ella", "si es", "si es ella", "si es ese"}
 
 
-def pregunta_nombre_parcial(db: Session, buscados: list[tuple[str, list[int]]], entrada: dict) -> str | None:
+def _nombre_ya_confirmado(texto: str, nombre_completo: str | None = None) -> bool:
+    """
+    Estamos procesando la respuesta a la pregunta del NOMBRE: ya se confirmó. Dos formas:
+    - la pregunta del programa ("Escribieron «…» y encontré a …");
+    - otra pregunta que ya nombraba a la persona («¿Mariana Villafrades Méndez o es otra persona?»), contestada con
+      un sí / «ese», o con el nombre completo. Sin esto, al responder «sí» el programa volvía a preguntar lo mismo.
+    """
+    if "Respuesta recibida" not in texto:
+        return False
+    if "Escribieron «" in texto:
+        return True
+    if not nombre_completo:
+        return False
+    respuesta = _RESPUESTA_RECIBIDA.search(texto)
+    if not respuesta:
+        return False
+    dicha = normalizar_nombre(respuesta.group(1))
+    completo = normalizar_nombre(nombre_completo)
+    if completo and set(completo.split()) <= set(dicha.split()):
+        return True                       # contestó con el nombre completo
+    pregunta = _PREGUNTA_HECHA.search(texto)
+    return bool(pregunta and completo in normalizar_nombre(pregunta.group(1))
+                and " ".join(dicha.split()) in _AFIRMACIONES)
+
+
+def _una_letra_de_diferencia(a: str, b: str) -> bool:
+    """Palabras que difieren en una letra puesta, quitada o cambiada. Mario/Maria o Juan/Juana (el género) no cuentan."""
+    if a == b or abs(len(a) - len(b)) > 1 or min(len(a), len(b)) < 4:
+        return False
+    corta, larga = sorted((a, b), key=len)
+    if len(a) == len(b):
+        difiere = [i for i, (x, y) in enumerate(zip(a, b)) if x != y]
+        if len(difiere) != 1:
+            return False
+        return not (difiere[0] == len(a) - 1 and {a[-1], b[-1]} == {"a", "o"})
+    # una letra de más: larga = corta con una letra metida
+    for i in range(len(larga)):
+        if larga[:i] + larga[i + 1:] == corta:
+            return not (i == len(larga) - 1 and larga[-1] in "ao")
+    return False
+
+
+def _mismo_nombre_casi(escrito: str, completo: str) -> bool:
+    """
+    ¿El nombre escrito es, de forma segura, el del cliente de la base?
+    - es el de la base con palabras de más («Nelson Enrique Grajales Mejia» → «Nelson Grajales»), o
+    - tiene las mismas palabras y SOLO UNA difiere en una letra («Yolima ureña» → «Yolima Urueña»).
+    """
+    e, c = normalizar_nombre(escrito).split(), normalizar_nombre(completo).split()
+    if len(c) >= 2 and set(c) <= set(e):
+        return True
+    if len(e) == len(c) and len(c) >= 2:
+        distintas = [(x, y) for x, y in zip(e, c) if x != y]
+        return len(distintas) == 1 and _una_letra_de_diferencia(*distintas[0])
+    return False
+
+
+def pregunta_nombre_parcial(db: Session, buscados: list[tuple[str, list[int]]], entrada: dict,
+                            texto: str | None = None) -> str | None:
     """
     El nombre del cliente lo controla el programa, no el modelo: si el nombre escrito no es EXACTAMENTE el del
     cliente que se encontró (sin contar mayúsculas ni tildes), no se asume que es esa persona: se pregunta.
@@ -274,8 +336,24 @@ def pregunta_nombre_parcial(db: Session, buscados: list[tuple[str, list[int]]], 
     completo = gym.nombre_cliente(db, cid)
     if not completo:
         return None
+    if texto and _nombre_ya_confirmado(texto, completo):
+        return None
     escritos = [e for e, ids in buscados if cid in ids]
     if not escritos or any(normalizar_nombre(e) == normalizar_nombre(completo) for e in escritos):
+        return None
+    # Nombre y apellido que están completos DENTRO del nombre de ese cliente («Mariana Méndez» dentro de
+    # «Mariana Villafrades Méndez»): la búsqueda ya descartó a los demás, así que no se pregunta. Con una sola
+    # palabra («Juliana») o con un error de tipeo («Julianna») sí se pregunta.
+    palabras_completo = set(normalizar_nombre(completo).split())
+    for e in escritos:
+        palabras = set(normalizar_nombre(e).split())
+        if len(palabras) >= 2 and palabras <= palabras_completo:
+            return None
+    # Un único candidato y el nombre escrito es el de la base con algo más (el nombre completo del banco) o con una
+    # sola letra distinta en una palabra («ureña» / «Urueña»): se asume. La frase de confirmación ya dice el nombre
+    # de la base, así que el sí/no cubre las dos cosas.
+    unicos = {e: ids for e, ids in buscados if cid in ids}
+    if all(len(set(unicos[e])) == 1 and _mismo_nombre_casi(e, completo) for e in escritos):
         return None
     return (f"Escribieron «{escritos[0]}» y encontré a {completo}. ¿Es esa persona? Responde «sí», o dime el "
             f"nombre completo (o «cliente nuevo» si es otra persona).")
@@ -316,7 +394,67 @@ def _personas_sin_atender(db: Session, buscados: list[tuple[str, list[int]]],
     return olvidados
 
 
-def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, debug: bool = False) -> dict:
+_NO_ES_NOMBRE = {"reporte", "total", "caja", "cierre", "turno", "pago", "pagos", "venta", "ventas", "efectivo",
+                 "qr", "nequi", "transferencia", "mañana", "manana", "noche", "hoy", "mensualidad", "quincena",
+                 "semana", "rutina", "rutinas", "agua", "aguas",
+                 # datos del cliente, no pagos
+                 "teléfono", "telefono", "tel", "celular", "cel", "whatsapp", "wpp", "contacto", "número", "numero",
+                 "cédula", "cedula", "cc", "documento", "dirección", "direccion", "correo", "email"}
+_TOKEN_DE_NOMBRE = re.compile(r"^[A-ZÁÉÍÓÚÜÑ][A-Za-zÁÉÍÓÚÜÑáéíóúüñ'.-]*$")
+
+
+def _lineas_sin_atender(texto: str, buscados: list[tuple[str, list[int]]], escrituras: list,
+                        dudas: list[dict]) -> list[dict]:
+    """
+    Red de seguridad para reportes de varias líneas: una línea que empieza con un nombre y trae cifras
+    («Cesar 5 rutina efectivo») debe terminar en una operación o en una duda. Si el modelo ni la buscó ni
+    preguntó, esa línea se perdería en silencio, y `_personas_sin_atender` no la ve porque solo vigila a
+    quienes el modelo buscó. Solo aplica a mensajes de 2 o más líneas; las líneas sin nombre al comienzo
+    («5 aguas», «Reporte de la mañana…») se dejan en paz. Devuelve una duda por línea olvidada.
+    """
+    lineas = [l.strip() for l in (texto or "").splitlines() if l.strip()]
+    if len(lineas) < 2:
+        return []
+    cubiertos = [n for n, _ in buscados] + [tc.input["cliente_nombre"] for tc in escrituras
+                                            if tc.input.get("cliente_nombre")]
+    texto_dudas = normalizar_nombre(" ".join(
+        f"{d['pregunta']} {d.get('texto_afectado') or ''}" for d in dudas))
+    olvidadas, vistas = [], set()
+    for linea in lineas:
+        if not re.search(r"\d", sin_telefonos(linea)):   # sin cifras, o solo un teléfono: no es un pago
+            continue
+        cabeza = re.sub(r"^[^\w]+", "", re.split(r"[\d$]", linea, maxsplit=1)[0]).strip(" -·:()")
+        palabras = cabeza.split()
+        if not 1 <= len(palabras) <= 3 or palabras[0].lower() in _NO_ES_NOMBRE:
+            continue
+        if not all(_TOKEN_DE_NOMBRE.match(w) for w in palabras):
+            continue
+        nombre = " ".join(palabras)
+        if any(fuzz.WRatio(nombre, otro, processor=normalizar_nombre) >= 80 for otro in cubiertos):
+            continue
+        if fuzz.partial_ratio(normalizar_nombre(nombre), texto_dudas) >= 85:
+            continue
+        clave = normalizar_nombre(nombre)
+        if clave in vistas:
+            continue
+        vistas.add(clave)
+        olvidadas.append({
+            "pregunta": f"¿Qué registro para «{linea}»? No me quedó claro en el mensaje.",
+            "texto_afectado": linea,
+            "es_consulta": False,
+        })
+    return olvidadas
+
+
+def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, debug: bool = False,
+                                contexto_extra: str | None = None) -> dict:
+    """El agente, y después los teléfonos se devuelven tal cual los escribieron (el modelo a veces pierde un dígito)."""
+    from app.services.telefonos import corregir_telefonos
+    return corregir_telefonos(_procesar_mensaje(db, texto, reportado_por, debug, contexto_extra), texto)
+
+
+def _procesar_mensaje(db: Session, texto: str, reportado_por: str, debug: bool = False,
+                      contexto_extra: str | None = None) -> dict:
     """
     Envía el mensaje al agente. Devuelve un diccionario con:
     - tipo: "accion_pendiente_confirmacion" | "lote_pendiente_confirmacion"
@@ -331,6 +469,8 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
     # para interpretar; el código lo agrega a cada operación (ver abajo).
     from app.services import fechas
     contexto = f"Hoy es {fechas.hoy().isoformat()}.\nMensaje: \"{texto}\""
+    if contexto_extra:   # solo para el modelo (p. ej. la transferencia recién avisada); los controles del programa usan `texto`
+        contexto += f"\n{contexto_extra}"
     uso = {campo: 0 for campo in CAMPOS_USO}
     uso["llamadas"] = 0
 
@@ -363,6 +503,13 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
         # separamos lo que respondió el modelo: llamadas a tools y texto suelto
         tool_calls = [block for block in response.content if block.type == "tool_use"]
         texto_respuesta = [block.text for block in response.content if block.type == "text"]
+        # cliente_id solo puede ser un número: «UNKNOWN» y similares se descartan aquí, antes de cualquier uso
+        for tc in tool_calls:
+            if isinstance(tc.input, dict) and "cliente_id" in tc.input:
+                limpio = limpiar_cliente_id(tc.input)
+                if limpio["cliente_id"] != tc.input["cliente_id"]:
+                    print(f"CLIENTE_ID INVÁLIDO DESCARTADO en {tc.name}: {tc.input['cliente_id']!r}")
+                    tc.input["cliente_id"] = limpio["cliente_id"]
 
         if debug:
             print(f"\n--- Turno {turno + 1} --- uso: {response.usage}")
@@ -412,9 +559,10 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
                 else:
                     entrada = completar_montos(db, tc.name, restaurar_monto(tc.name, tc.input, texto))      # cantidad × precio lo calcula el backend
                 entrada = resolver_cliente_exacto(db, entrada)       # nombre idéntico a un único cliente -> su id
-                pregunta_cliente = validar_cliente_referencia(entrada) or validar_pago_deuda(db, tc.name, entrada)
+                pregunta_cliente = (validar_cliente_referencia(entrada) or validar_cliente_presente(tc.name, entrada)
+                                    or validar_pago_deuda(db, tc.name, entrada))
                 pregunta_cliente = pregunta_cliente or (None if _nombre_ya_confirmado(texto)
-                                                         else pregunta_nombre_parcial(db, buscados, entrada))
+                                                         else pregunta_nombre_parcial(db, buscados, entrada, texto))
                 if pregunta_cliente:
                     dudas.append({"pregunta": pregunta_cliente, "texto_afectado": None})
                     continue
@@ -436,6 +584,10 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
             if debug and olvidados:
                 print(f">>> personas sin operación ni duda: {[d['texto_afectado'] for d in olvidados]}")
             dudas += olvidados
+            lineas_olvidadas = _lineas_sin_atender(texto, buscados, escrituras, dudas)
+            if debug and lineas_olvidadas:
+                print(f">>> líneas sin operación ni duda: {[d['texto_afectado'] for d in lineas_olvidadas]}")
+            dudas += lineas_olvidadas
 
             if not acciones:
                 return {"tipo": "ambigua", "contenido": unir_preguntas(dudas), "dudas": dudas, "uso": uso}
@@ -466,6 +618,7 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
         if dudas_modelo and all(d["es_consulta"] for d in dudas_modelo):
             return {"tipo": "ambigua", "inmediata": True, "uso": uso, "contenido": unir_preguntas(dudas_modelo)}
         if dudas_modelo:
+            dudas_modelo = dudas_modelo + _lineas_sin_atender(texto, buscados, [], dudas_modelo)
             return {"tipo": "ambigua", "contenido": unir_preguntas(dudas_modelo), "dudas": dudas_modelo, "uso": uso}
 
         # 3b. CIERRE por mensaje sin relevancia. Va DESPUÉS de todo lo demás a propósito:
@@ -482,11 +635,15 @@ def procesar_mensaje_con_agente(db: Session, texto: str, reportado_por: str, deb
         mensajes.append({"role": "assistant", "content": response.content})
         resultados_de_este_turno = []
         for tc in tool_calls:
-            resultado_tool = ejecutar_tool(db, tc.name, tc.input, mensaje_original=texto)
+            if tc.name in ("get_membresia_estado", "get_customer_balance", "get_pagos_cliente") and tc.input.get("cliente_id") is None:
+                # id inválido (descartado arriba): no se consulta; el modelo debe buscar al cliente por su nombre
+                resultado_tool = {"error": "cliente_id inválido: usa buscar_cliente con el nombre y vuelve a intentarlo"}
+            else:
+                resultado_tool = ejecutar_tool(db, tc.name, tc.input, mensaje_original=texto)
             if tc.name == "buscar_cliente":
                 buscados.append((tc.input["nombre"], [c["id"] for c in resultado_tool["clientes"]]))
                 nombres.update({c["id"]: c["nombre"] for c in resultado_tool["clientes"]})
-            elif tc.name in TOOLS_CONSULTA:
+            elif tc.name in TOOLS_CONSULTA and "error" not in resultado_tool:
                 lecturas.append({"tool": tc.name, "args": dict(tc.input), "resultado": resultado_tool})
             if debug:
                 print(f"RESULTADO {tc.name}: {resultado_tool}")
@@ -605,8 +762,9 @@ def manejar_resultado_agente(db: Session, resultado_agente: dict, telefono: str,
         # el agente no pudo procesar el mensaje (no es una duda sobre los datos): se avisa al momento
         return {"status": "no_procesado", "mensaje_bot": resultado_agente["contenido"]}
     dudas = resultado_agente.get("dudas") or [{"pregunta": resultado_agente["contenido"], "texto_afectado": None}]
+    # nada del mensaje se propuso: todo queda en duda, así que se guarda el mensaje ENTERO (con nombre y monto)
     creadas = guardar_dudas(db, telefono=telefono, dudas=dudas, reportado_por=reportado_por,
-                            mensaje_por_defecto=contenido)
+                            mensaje_por_defecto=contenido, mensaje_completo=True)
     resultado = {"status": "ambigua_guardada", "aclaraciones": [a.id for a in creadas]}
     if preguntar_dudas():
         resultado["mensaje_bot"] = formatear_preguntas(creadas)
@@ -627,9 +785,14 @@ def resolver_duda(db: Session, aclaracion_id: int, texto_respuesta: str, telefon
         return {"status": "duda_no_encontrada", "mensaje_bot": f"No encuentro la duda D{aclaracion_id}."}
     if aclaracion.estado != EstadoAclaracion.PENDIENTE:
         return {"status": "duda_ya_resuelta", "mensaje_bot": f"D{aclaracion_id} ya estaba resuelta."}
-    if not implicita and es_cierre_manual(texto_respuesta):
-        resolver_aclaracion(db, aclaracion_id, respuesta="(cerrada a mano)")
-        return {"status": "duda_cerrada", "mensaje_bot": f"✅ D{aclaracion_id} cerrada, no registré nada."}
+    if es_cierre_manual(texto_respuesta):
+        # «Descartar» sin número (citando la pregunta o dentro de la ventana) cierra todas las dudas a las que contesta
+        cerradas = [aclaracion] + [o for o in (otras or []) if implicita and o.id != aclaracion.id
+                                   and o.estado == EstadoAclaracion.PENDIENTE]
+        for a in cerradas:
+            resolver_aclaracion(db, a.id, respuesta="(cerrada a mano)")
+        ids = ", ".join(f"D{a.id}" for a in cerradas)
+        return {"status": "duda_cerrada", "mensaje_bot": f"✅ {ids} cerrada{'s' if len(cerradas) > 1 else ''}, no registré nada."}
     if not texto_respuesta:
         return {"status": "duda_sin_respuesta", "mensaje_bot": (
             f"Escribe la respuesta después del número. Ejemplo: D{aclaracion_id} 50 mil mensualidad")}
@@ -651,13 +814,20 @@ def resolver_duda(db: Session, aclaracion_id: int, texto_respuesta: str, telefon
         return None
 
     if resultado["tipo"] in ("ambigua", "ignorado", "consulta_resuelta"):
+        print(f"DUDA D{aclaracion_id} SIGUE PENDIENTE tras la respuesta {texto_respuesta!r}: "
+              f"{resultado['tipo']} -> {str(resultado.get('contenido'))[:300]!r}")
         if resultado["tipo"] == "ambigua" and reescribir_pregunta:
             # solo una respuesta explícita (D<n> o cita) cambia la pregunta: una respuesta «adivinada» sin número
             # no debe ensuciarla con texto de otro reporte
             aclaracion.pregunta_generada = resultado["contenido"]
             db.commit()
+        texto = f"D{aclaracion_id} sigue pendiente: {aclaracion.pregunta_generada}"
+        nueva = resultado.get("contenido") if resultado["tipo"] == "ambigua" else None
+        if nueva and not reescribir_pregunta and str(nueva).strip() != str(aclaracion.pregunta_generada).strip():
+            # contestaste a esa pregunta, pero ahora falta OTRA cosa: se dice cuál (sin guardarla en la duda)
+            texto += f"\nTodavía me falta: {str(nueva).strip()[:250]}"
         return {"status": "duda_pendiente",
-                "mensaje_bot": f"D{aclaracion_id} sigue pendiente: {aclaracion.pregunta_generada}"}
+                "mensaje_bot": texto + f"\nPara descartarla sin registrar nada, escribe: D{aclaracion_id} descartar"}
 
     if confirmar_acciones() and not forzar_directo:
         # hay sí/no de por medio: la duda se cierra al confirmar, no antes

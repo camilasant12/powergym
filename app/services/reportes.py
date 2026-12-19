@@ -1,3 +1,4 @@
+import re
 from datetime import date
 from decimal import Decimal
 from sqlalchemy import func as sqlfunc
@@ -294,31 +295,13 @@ def generar_reporte_dia(db: Session, fecha: date | None = None) -> str:
         lineas += [f"{d['cliente']} debe {pesos(d['monto'])}" + (f" ({d['concepto']})" if d.get("concepto") else "")
                    for d in deudas]
 
-    # --- dudas: las abiertas (de cualquier día) y las que se resolvieron hoy
+    # --- dudas abiertas. Sin dudas pendientes no se muestra nada de dudas, y las resueltas del día no se listan
+    #     (el reporte se mantiene corto). Los vencimientos van en su propio mensaje de la mañana.
     pendientes = get_aclaraciones_pendientes_del_dia(db)
-    resueltas = (
-        db.query(Aclaracion)
-        .filter(Aclaracion.estado == EstadoAclaracion.RESUELTA,
-                Aclaracion.resuelto_timestamp >= inicio, Aclaracion.resuelto_timestamp < fin)
-        .order_by(Aclaracion.id.asc())
-        .all()
-    )
-    lineas.append("")
     if pendientes:
+        lineas.append("")
         lineas.append(f"❓ Dudas pendientes ({len(pendientes)}) — responde con su número, ej: D{pendientes[0].id} 50 mil mensualidad")
         lineas += [f"D{a.id} · {a.reportado_por}: \"{a.mensaje_original}\" → {a.pregunta_generada}" for a in pendientes]
-    else:
-        lineas.append("❓ No hay dudas pendientes 🎉")
-    if resueltas:
-        lineas.append(f"✅ Resueltas hoy: " + ", ".join(f"D{a.id}" for a in resueltas))
-
-    # --- membresías por vencer
-    por_vencer = gym.obtener_membresias_por_vencer(db)
-    if por_vencer:
-        lineas += ["", f"⏳ Por vencer ({len(por_vencer)})"]
-        lineas += [f"{m['cliente_nombre']} · vence {m['fecha_fin'].strftime('%d/%m')}"
-                   f" ({'hoy' if m['dias_restantes'] == 0 else str(m['dias_restantes']) + ' d'})"
-                   for m in por_vencer]
 
     audios = _mensajes_del_dia(db, fecha, "audio")
     imagenes = _mensajes_del_dia(db, fecha, "image")
@@ -332,3 +315,13 @@ def generar_reporte_dia(db: Session, fecha: date | None = None) -> str:
 
     lineas += ["", "Para anular un pago: anular P<número> o Anular pago de: <nombre>"]
     return "\n".join(lineas)
+
+
+def mensaje_de_vencimientos(db: Session) -> str:
+    """
+    El aviso de la mañana: las membresías que vencen HOY, aparte del reporte. Se envía todos los días de
+    envío; si no vence ninguna, dice «Hoy no se le vence a nadie».
+    """
+    from app.services.consultas import texto_vencimientos
+    por_vencer = gym.obtener_membresias_por_vencer(db, days=1)
+    return texto_vencimientos(por_vencer, 1) if por_vencer else "⏳ Hoy no se le vence a nadie."
