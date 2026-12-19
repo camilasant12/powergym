@@ -39,6 +39,19 @@ def resolver_aclaracion(db: Session, aclaracion_id: int, respuesta: str) -> Acla
     return aclaracion
 
 
+def cerrar_ultima_duda_de(db: Session, telefono: str) -> tuple[Aclaracion | None, list[Aclaracion]]:
+    """
+    «Descartar» a secas: cierra la ÚLTIMA duda abierta de esa persona, sin registrar nada. Devuelve la cerrada y las
+    demás que le siguen abiertas (para avisarlo). (None, []) si no tenía ninguna.
+    """
+    abiertas = sorted(db.query(Aclaracion).filter_by(telefono=telefono, estado=EstadoAclaracion.PENDIENTE).all(),
+                      key=lambda a: a.id)
+    if not abiertas:
+        return None, []
+    resolver_aclaracion(db, abiertas[-1].id, respuesta="(cerrada a mano)")
+    return abiertas[-1], abiertas[:-1]
+
+
 def get_aclaraciones_pendientes_del_dia(db: Session) -> list[Aclaracion]:
     """Para el resumen diario -- todo lo que sigue sin resolver."""
     return (

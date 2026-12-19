@@ -772,9 +772,14 @@ def resolver_duda(db: Session, aclaracion_id: int, texto_respuesta: str, telefon
         return {"status": "duda_no_encontrada", "mensaje_bot": f"No encuentro la duda D{aclaracion_id}."}
     if aclaracion.estado != EstadoAclaracion.PENDIENTE:
         return {"status": "duda_ya_resuelta", "mensaje_bot": f"D{aclaracion_id} ya estaba resuelta."}
-    if not implicita and es_cierre_manual(texto_respuesta):
-        resolver_aclaracion(db, aclaracion_id, respuesta="(cerrada a mano)")
-        return {"status": "duda_cerrada", "mensaje_bot": f"✅ D{aclaracion_id} cerrada, no registré nada."}
+    if es_cierre_manual(texto_respuesta):
+        # «Descartar» sin número (citando la pregunta o dentro de la ventana) cierra todas las dudas a las que contesta
+        cerradas = [aclaracion] + [o for o in (otras or []) if implicita and o.id != aclaracion.id
+                                   and o.estado == EstadoAclaracion.PENDIENTE]
+        for a in cerradas:
+            resolver_aclaracion(db, a.id, respuesta="(cerrada a mano)")
+        ids = ", ".join(f"D{a.id}" for a in cerradas)
+        return {"status": "duda_cerrada", "mensaje_bot": f"✅ {ids} cerrada{'s' if len(cerradas) > 1 else ''}, no registré nada."}
     if not texto_respuesta:
         return {"status": "duda_sin_respuesta", "mensaje_bot": (
             f"Escribe la respuesta después del número. Ejemplo: D{aclaracion_id} 50 mil mensualidad")}

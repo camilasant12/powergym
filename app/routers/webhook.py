@@ -22,7 +22,7 @@ from app.services.transferencias import (
 from app.services.aclaraciones import (
     aclaraciones_para_respuesta_implicita, detectar_respuesta_duda, dudas_de_la_cita, filtro_de_charla_activo,
     omitir_productos_activo, quitar_productos,
-    parece_reporte_o_consulta, parece_respuesta,
+    parece_reporte_o_consulta, parece_respuesta, es_cierre_manual, cerrar_ultima_duda_de,
 )
 from app.services import gym
 from app.services.anulaciones import (
@@ -314,6 +314,18 @@ async def recibir_mensaje(
                     if resultado_final is not None:
                         print(f"RESPUESTA (SIN NÚMERO) A LAS DUDAS {[a.id for a in dudas_recientes]}: {resultado_final}")
                         return _unir_previo(previo, _con_respuesta(resultado_final))
+
+            # 3b2. «Descartar» a secas (sin D<n>, sin cita y fuera de la ventana): cierra la última duda abierta de esta
+            #      persona y avisa cuáles le siguen abiertas. Si no tiene ninguna, sigue como mensaje normal.
+            if es_cierre_manual(contenido):
+                cerrada, siguen = cerrar_ultima_duda_de(db, telefono)
+                if cerrada is not None:
+                    aviso = f"✅ D{cerrada.id} cerrada, no registré nada."
+                    if siguen:
+                        aviso += (" Siguen abiertas: " + ", ".join(f"D{a.id}" for a in siguen)
+                                  + ". Para cerrarlas: D<número> descartar")
+                    print(f"DUDA CERRADA A MANO (SIN NÚMERO): D{cerrada.id}")
+                    return _unir_previo(previo, _con_respuesta({"status": "duda_cerrada", "mensaje_bot": aviso}))
 
             # 3c0. Productos (agua, gatorade, proteínas…): no se registran ni se preguntan. Se quitan las líneas que
             #      solo hablan de eso; si no queda nada, el bot calla. Cero tokens: se decide antes del modelo.
